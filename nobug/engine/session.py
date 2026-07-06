@@ -24,6 +24,7 @@ from .breakpoints import Breakpoints, normalize
 from .commands import Command
 from .exprstep import RECORDER_NAME, instrument_source, resolve_line, resolve_line_result
 from .state import FrameSnapshot, PauseState, WatchValue, describe
+from .store import BreakpointStore, reanchor
 from .tracer import DebuggeeExit, Tracer
 from .venv import find_venv, site_packages
 from .watches import Watches
@@ -68,6 +69,7 @@ class DebugSession:
         path: str,
         argv: list[str] | None = None,
         instrument: bool = True,
+        store: BreakpointStore | None = None,
     ) -> None:
         self.path = os.path.abspath(path)
         self.argv = [self.path] + list(argv or [])
@@ -75,6 +77,8 @@ class DebugSession:
         self.venv_root = find_venv(self.path)
 
         self.breakpoints = Breakpoints()
+        self.store = store or BreakpointStore()
+        self._restored_files: set[str] = set()
         self.watches = Watches()
         self.bridge = Bridge()
         self._recorder = None         # set in _run when instrumentation is enabled
@@ -367,9 +371,39 @@ class DebugSession:
         if self._paused:
             self.bridge.send(Command.QUIT)
 
-    # -- breakpoints / watches (thin pass-throughs) ---------------------
+    # -- breakpoints / watches ------------------------------------------
     def toggle_breakpoint(self, file: str, line: int, condition: str | None = None) -> bool:
-        return self.breakpoints.toggle(file, line, condition)
+        added = self.breakpoints.toggle(file, line, condition)
+        if added:
+            self.store.save(normalize(file), line, self._source_line(file, line), condition)
+        else:
+            self.store.delete(normalize(file), line)
+        return added
+
+    def set_breakpoint(self, file: str, line: int, condition: str | None = None) -> None:
+        self.breakpoints.set(file, line, condition)
+        self.store.save(normalize(file), line, self._source_line(file, line), condition)
+
+    def clear_breakpoint(self, file: str, line: int) -> None:
+        self.breakpoints.clear(file, line)
+        self.store.delete(normalize(file), line)
+
+    def restore_breakpoints(self, file: str) -> None:
+        """Load persisted breakpoints for *file*, re-anchoring to its current
+        text. Runs once per file per session; the DB is the source of truth, so
+        a breakpoint cleared this session stays gone."""
+        key = normalize(file)
+        if key in self._restored_files:
+            return
+        self._restored_files.add(key)
+        lines = self.source_lines(file)
+        for saved_line, content, condition in self.store.load(key):
+            line = reanchor(lines, saved_line, content)
+            if line is None:
+                continue
+            self.breakpoints.set(file, line, condition)
+            if line != saved_line:
+                self.store.move(key, saved_line, line, content, condition)
 
     def add_watch(self, expr: str) -> None:
         self.watches.add(expr)

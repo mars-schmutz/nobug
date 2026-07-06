@@ -86,6 +86,8 @@ class NobugApp(App):
         self.out.border_title = "Console"
         lines = self.session.source_lines(self.session.path)
         self.source.load(self.session.path, lines)
+        self.session.restore_breakpoints(self.session.path)
+        self.source.set_breakpoints(self.session.breakpoints.lines_for(self.session.path))
         self._focus_order = [self.source, self.expr, self.stack, self.watch, self.out]
         self.session.start()
         self.set_interval(0.03, self._tick)
@@ -158,6 +160,7 @@ class NobugApp(App):
         self.source.clear_inline()
         if state.file != self.source.file:
             self.source.load(state.file, self.session.source_lines(state.file))
+            self.session.restore_breakpoints(state.file)
         self.source.set_breakpoints(self.session.breakpoints.lines_for(state.file))
         self.source.set_current(state.line)
         self._set_next_eval()
@@ -339,6 +342,7 @@ class NobugApp(App):
         frame = self.state.stack[self.frame_index]
         if frame.file != self.source.file:
             self.source.load(frame.file, self.session.source_lines(frame.file))
+            self.session.restore_breakpoints(frame.file)
             self.source.set_breakpoints(self.session.breakpoints.lines_for(frame.file))
         self.source.goto(frame.line)
         self._set_next_eval()
@@ -511,12 +515,12 @@ class NobugApp(App):
             if cmd in ("break", "b"):
                 line = int(args[0])
                 cond = text.split(" if ", 1)[1].strip() if " if " in text else None
-                self.session.breakpoints.set(file, line, cond)
+                self.session.set_breakpoint(file, line, cond)
                 self.source.set_breakpoints(self.session.breakpoints.lines_for(file))
                 self.out.write(f"breakpoint at {file.rsplit('/', 1)[-1]}:{line}" + (f" if {cond}" if cond else ""))
             elif cmd in ("clear", "cl"):
                 line = int(args[0])
-                self.session.breakpoints.clear(file, line)
+                self.session.clear_breakpoint(file, line)
                 self.source.set_breakpoints(self.session.breakpoints.lines_for(file))
                 self.out.write(f"cleared breakpoint at {line}")
             elif cmd in ("until", "unt", "u"):
@@ -543,6 +547,7 @@ class NobugApp(App):
             elif cmd == "open":
                 path = args[0]
                 self.source.load(path, self.session.source_lines(path))
+                self.session.restore_breakpoints(path)
                 self.source.set_breakpoints(self.session.breakpoints.lines_for(path))
             elif cmd in ("q", "quit"):
                 self._act_quit()
@@ -555,7 +560,7 @@ class NobugApp(App):
         old = self.session
         if self.running:
             old.terminate()  # unwind the in-flight run before launching a fresh one
-        self.session = DebugSession(old.path, old.argv[1:], instrument=old.instrument)
+        self.session = DebugSession(old.path, old.argv[1:], instrument=old.instrument, store=old.store)
         # Carry breakpoints and watches across the restart.
         self.session.breakpoints.restore(old.breakpoints.snapshot())
         self.session.watches.restore(old.watches.snapshot())
