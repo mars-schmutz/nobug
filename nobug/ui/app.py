@@ -17,8 +17,12 @@ from .widgets import (
     format_locals,
     format_stack,
     format_watches,
+    shift_size,
     substitute_inline,
 )
+
+# Cells a panel grows/shrinks per keyboard resize keystroke.
+RESIZE_STEP = 2
 
 
 class NobugApp(App):
@@ -29,15 +33,26 @@ class NobugApp(App):
     #left { width: 2fr; }
     #right { width: 3fr; }
     #source { height: 1fr; }
-    #expr { height: 14; }
+    /* Clamped %: shrinks with the terminal, capped so big screens keep today's feel. */
+    #expr { height: 30%; min-height: 5; max-height: 14; }
     #watch { height: 1fr; }
     #stack { height: 1fr; }
-    #console { height: 8; padding: 0 1; }
+    #console { height: 18%; min-height: 3; max-height: 8; padding: 0 1; }
     #cmd { dock: bottom; display: none; border: round $accent; }
     .panel { border: round $panel-lighten-2; border-title-color: $text-muted; border-title-style: bold; }
     .panel:focus-within { border-title-color: $text; }
     .panel:focus { border: round $accent; }
+
+    /* When zoomed in (few cells), give the scarce space to source + expression. */
+    Screen.-short #expr { height: 25%; min-height: 4; }
+    Screen.-short #console { height: 14%; min-height: 3; }
+    Screen.-narrow #left { width: 1fr; }
+    Screen.-narrow #right { width: 2fr; }
     """
+
+    # Textual applies the matching class to the Screen on resize.
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-wide")]
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]
 
     def __init__(self, session: DebugSession) -> None:
         super().__init__()
@@ -97,6 +112,18 @@ class NobugApp(App):
     @property
     def out(self) -> RichLog:
         return self.query_one("#console", RichLog)
+
+    @property
+    def main(self) -> Horizontal:
+        return self.query_one("#main", Horizontal)
+
+    @property
+    def left(self) -> Vertical:
+        return self.query_one("#left", Vertical)
+
+    @property
+    def right(self) -> Vertical:
+        return self.query_one("#right", Vertical)
 
     @property
     def cmd(self) -> Input:
@@ -183,9 +210,9 @@ class NobugApp(App):
             loc = f"{self.state.file.rsplit('/', 1)[-1]}:{self.state.line} {self.state.func}()"
         else:
             loc = self.session.path.rsplit("/", 1)[-1]
-        self.query_one("#status", Static).update(
-            f" {loc}   [{mode}]   s:into n:over r:out c:cont b:bp e:evaluate  :cmd  ?:help q:quit"
-        )
+        hint = ("s:into n:over r:out c:cont b:bp e:evaluate z:zoom  :cmd  ?:help q:quit"
+                if self.size.width >= 100 else "s n r c b e  z:zoom  ?:help q:quit")
+        self.query_one("#status", Static).update(f" {loc}   [{mode}]   {hint}")
 
     # -- key handling ----------------------------------------------------
     def on_key(self, event: events.Key) -> None:
@@ -320,6 +347,13 @@ class NobugApp(App):
     def _act_help(self) -> None:
         self.out.write(keys.HELP_TEXT)
 
+    def _act_zoom_panel(self) -> None:
+        """tmux-style zoom: blow the focused panel up full-screen, or restore."""
+        if self.screen.maximized is not None:
+            self.screen.minimize()
+        elif self.focused is not None:
+            self.screen.maximize(self.focused)
+
     # -- actions: navigation --------------------------------------------
     def _act_cursor_down(self) -> None:
         if self.focused is self.source:
@@ -354,6 +388,43 @@ class NobugApp(App):
 
     def _act_search_prev(self) -> None:
         self._step_match(-1)
+
+    # -- actions: panel resize ------------------------------------------
+    def _act_grow_height(self) -> None:
+        self._resize("y", RESIZE_STEP)
+
+    def _act_shrink_height(self) -> None:
+        self._resize("y", -RESIZE_STEP)
+
+    def _act_grow_width(self) -> None:
+        self._resize("x", RESIZE_STEP)
+
+    def _act_shrink_width(self) -> None:
+        self._resize("x", -RESIZE_STEP)
+
+    def _resize(self, dim: str, amount: int) -> None:
+        pair = self._resize_pair(dim)
+        if pair is not None:
+            shift_size(pair[0], pair[1], dim, amount)
+
+    def _resize_pair(self, dim: str) -> tuple | None:
+        """The (focused-side, neighbour) widgets the focused panel resizes
+        against along *dim*, or None when nothing resizes that way."""
+        f = self.focused
+        if dim == "x":  # width is on the columns, not the panels inside them
+            if f in (self.stack, self.watch):
+                return self.left, self.right
+            if f in (self.source, self.expr):
+                return self.right, self.left
+            return None  # console spans the full width
+        pairs = {
+            self.stack: (self.stack, self.watch),
+            self.watch: (self.watch, self.stack),
+            self.source: (self.source, self.expr),
+            self.expr: (self.expr, self.source),
+            self.out: (self.out, self.main),
+        }
+        return pairs.get(f)
 
     def _half_page(self) -> int:
         return max(1, (self.focused.size.height if self.focused else 10) // 2)

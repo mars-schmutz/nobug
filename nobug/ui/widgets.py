@@ -16,6 +16,7 @@ from pygments.lexers import PythonLexer
 from pygments.token import Comment, Keyword, Name, Number, String
 from rich.text import Text
 from textual.containers import VerticalScroll
+from textual.widget import Widget
 from textual.widgets import Static
 
 from ..engine.state import ExprStep, FrameSnapshot, ValueRepr, WatchValue
@@ -275,10 +276,35 @@ def substitute_inline(
 # --------------------------------------------------------------------------
 # Panels
 # --------------------------------------------------------------------------
+# Smallest a panel may shrink to, in cells, so a resize never makes one vanish.
+RESIZE_MIN = 3
+
+
+def shift_size(a: Widget, b: Widget, dim: str, delta: int) -> None:
+    """Move *delta* cells of size from *b* to *a* along *dim* ("x"/"y"),
+    clamped so neither drops below ``RESIZE_MIN``.
+
+    ``outer_size`` is read because it's the border-box that ``styles`` sets;
+    reading the content ``size`` instead would lose the border each press.
+    """
+    attr = "width" if dim == "x" else "height"
+    av, bv = getattr(a.outer_size, attr), getattr(b.outer_size, attr)
+    delta = max(-(av - RESIZE_MIN), min(delta, bv - RESIZE_MIN))
+    if delta == 0:
+        return
+    for w, val in ((a, av + delta), (b, bv - delta)):
+        # Pin all three: clearing min/max would re-expose the stylesheet's % caps,
+        # which re-clamp one panel past its cap and open a gap.
+        setattr(w.styles, f"min_{attr}", val)
+        setattr(w.styles, f"max_{attr}", val)
+        setattr(w.styles, attr, val)
+
+
 class InfoPanel(VerticalScroll):
     """A scrollable, titled panel that displays a Rich renderable."""
 
     can_focus = True
+    ALLOW_MAXIMIZE = True  # containers opt out by default; we want z to zoom these
 
     def __init__(self, title: str, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -296,6 +322,7 @@ class SourceView(VerticalScroll):
     """Source panel with a gutter (breakpoints, current line, cursor)."""
 
     can_focus = True
+    ALLOW_MAXIMIZE = True
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)

@@ -40,6 +40,13 @@ NAV_KEYS = {
     "ctrl+u": "half_up",
     "ctrl+n": "search_next",   # 'n' is step-over, so search-repeat moves here
     "ctrl+p": "search_prev",
+    # Resize the focused panel. Bare symbols, no ctrl: terminals can't reliably
+    # send ctrl+symbol, which is why vim hides resize behind the ctrl+w prefix.
+    "+": "grow_height",
+    "_": "shrink_height",
+    ">": "grow_width",
+    "<": "shrink_width",
+    "z": "zoom_panel",         # maximize the focused panel full-screen, or restore
 }
 
 # Multi-key prefixes handled specially by the App.
@@ -65,6 +72,8 @@ nobug commands
     ctrl+d / ctrl+u    half page down/up
     ctrl+w h/j/k/l     move focus between panels   Tab  cycle focus
     /  search          ctrl+n / ctrl+p  next/prev match
+    +/_ taller/shorter  >/< wider/narrower  (focused panel)
+    z  zoom the focused panel full-screen (press again to restore)
 
   COMMAND BAR (:) 
     :break N [if C]   :clear N     :until [N]    :display E
