@@ -15,6 +15,8 @@ Public surface used by the UI:
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import os
 import threading
 import traceback
@@ -25,6 +27,7 @@ from .breakpoints import Breakpoints, normalize
 from .commands import Command
 from .exprstep import RECORDER_NAME, instrument_source, resolve_line, resolve_line_result
 from .importhook import InstrumentingFinder
+from .target import find_module_file
 from .state import FrameSnapshot, PauseState, WatchValue, describe
 from .tracer import DebuggeeExit, Tracer
 from .venv import find_venv, site_packages
@@ -70,10 +73,16 @@ class DebugSession:
         path: str,
         argv: list[str] | None = None,
         instrument: bool = True,
+        module: str | None = None,
     ) -> None:
+        """Debug the script at *path*, or, given *module*, run *path* as that
+        module the way ``python -m`` does (see :meth:`for_module`)."""
         self.path = os.path.abspath(path)
         self.argv = [self.path] + list(argv or [])
         self.instrument = instrument
+        self.module = module
+        # sys.path[0] for the run: python -m uses the cwd, a script its own folder.
+        self._import_root = os.getcwd() if module else os.path.dirname(self.path)
         self.venv_root = find_venv(self.path)
 
         self.breakpoints = Breakpoints()
@@ -112,6 +121,15 @@ class DebugSession:
         self._want_input = False
         self._input_line: str | None = None
 
+    @classmethod
+    def for_module(
+        cls, name: str, argv: list[str] | None = None, instrument: bool = True, search_path: list[str] | None = None
+    ) -> "DebugSession":
+        """A session for ``python -m name``. Raises ModuleTargetError if *name*
+        can't be run that way."""
+        path, module = find_module_file(name, search_path)
+        return cls(path, argv, instrument=instrument, module=module)
+
     # -- lifecycle -------------------------------------------------------
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="nobug-debuggee", daemon=True)
@@ -144,6 +162,9 @@ class DebugSession:
             return
 
         globs = {"__name__": "__main__", "__file__": self.path, "__builtins__": __builtins__, **extra_globals}
+        if self.module:
+            globs["__package__"] = self.module.rpartition(".")[0]
+            globs["__spec__"] = importlib.util.spec_from_file_location(self.module, self.path)
 
         old_out, old_err, old_in = sys.stdout, sys.stderr, sys.stdin
         old_argv = sys.argv
@@ -154,13 +175,17 @@ class DebugSession:
         sys.stdin = _StdinProxy(self)        # type: ignore[assignment]
         sys.argv = list(self.argv)
         self._activate_venv()
-        sys.path.insert(0, os.path.dirname(os.path.abspath(self.path)))  # resolve sibling imports
+        sys.path.insert(0, self._import_root)
         if self.instrument:
             sys.meta_path.insert(0, InstrumentingFinder(self._tracer.is_user_file, self._compile))
 
         message = "Program finished."
-        self._tracer.start()
         try:
+            if globs.get("__package__"):
+                # Like pdb -m: the parent package's __init__ runs before tracing,
+                # so the first pause is in the module itself.
+                importlib.import_module(globs["__package__"])
+            self._tracer.start()
             exec(code, globs)
         except DebuggeeExit:
             message = "Program terminated."

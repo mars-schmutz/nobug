@@ -1,40 +1,77 @@
-"""Entry point: ``python -m nobug script.py [args...]``."""
+"""Entry point: ``nobug [--no-instrument] SCRIPT [args...]`` or ``nobug -m MODULE [args...]``."""
 
 from __future__ import annotations
 
 import os
 import sys
+from dataclasses import dataclass, field
 
 from .engine.session import DebugSession
+from .engine.target import ModuleTargetError
+
+USAGE = """\
+usage: nobug [--no-instrument] SCRIPT [args...]
+       nobug [--no-instrument] -m MODULE [args...]
+  -m MODULE         run a module the way `python -m MODULE` does
+  --no-instrument   skip AST instrumentation of sub-expressions
+                    (faster; disables real call-result capture)"""
+
+
+class UsageError(Exception):
+    pass
+
+
+@dataclass
+class Args:
+    target: str
+    is_module: bool = False
+    instrument: bool = True
+    program_args: list[str] = field(default_factory=list)
+
+
+def parse_args(argv: list[str]) -> Args | None:
+    """Parse nobug's options. Everything after the target belongs to the
+    debugged program. Returns None for --help."""
+    instrument = True
+    while argv and argv[0].startswith("-"):
+        opt, argv = argv[0], argv[1:]
+        if opt in ("-h", "--help"):
+            return None
+        if opt == "--no-instrument":
+            instrument = False
+        elif opt == "-m":
+            if not argv:
+                raise UsageError("-m needs a module name")
+            return Args(argv[0], is_module=True, instrument=instrument, program_args=argv[1:])
+        else:
+            raise UsageError(f"unknown option {opt}")
+    if not argv:
+        raise UsageError("no script given")
+    return Args(argv[0], instrument=instrument, program_args=argv[1:])
+
+
+def make_session(args: Args) -> DebugSession:
+    if args.is_module:
+        return DebugSession.for_module(args.target, args.program_args, instrument=args.instrument)
+    if not os.path.isfile(args.target):
+        raise UsageError(f"no such file: {args.target}")
+    return DebugSession(args.target, args.program_args, instrument=args.instrument)
 
 
 def main() -> int:
-    argv = sys.argv[1:]
-    if not argv or argv[0] in ("-h", "--help"):
-        print(
-            "usage: python -m nobug [--no-instrument] SCRIPT [args...]\n"
-            "  --no-instrument   skip AST instrumentation of sub-expressions\n"
-            "                    (faster; disables real call-result capture)"
-        )
-        return 0 if argv else 1
-
-    instrument = True
-    if argv[0] == "--no-instrument":
-        instrument = False
-        argv = argv[1:]
-    if not argv:
-        print("nobug: no script given", file=sys.stderr)
-        return 1
-
-    script, script_args = argv[0], argv[1:]
-    if not os.path.isfile(script):
-        print(f"nobug: no such file: {script}", file=sys.stderr)
+    try:
+        args = parse_args(sys.argv[1:])
+        if args is None:
+            print(USAGE)
+            return 0
+        session = make_session(args)
+    except (UsageError, ModuleTargetError) as exc:
+        print(f"nobug: {exc}\n{USAGE}" if isinstance(exc, UsageError) else f"nobug: {exc}", file=sys.stderr)
         return 1
 
     # Import the UI lazily so the engine can be used / tested without Textual.
     from .ui.app import NobugApp
 
-    session = DebugSession(script, script_args, instrument=instrument)
     NobugApp(session).run()
     return 0
 

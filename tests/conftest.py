@@ -51,22 +51,49 @@ class Driver:
 
 
 @pytest.fixture
-def debug(tmp_path):
+def drivers():
+    started: list[Driver] = []
+    yield started
+    for d in started:
+        d.close()
+
+
+def _write_files(root, files: dict[str, str] | None) -> None:
+    for name, src in (files or {}).items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(src))
+
+
+def _start(session: DebugSession, drivers: list[Driver]) -> Driver:
+    session.start()
+    driver = Driver(session)
+    drivers.append(driver)
+    return driver
+
+
+@pytest.fixture
+def debug(tmp_path, drivers):
     """``debug(source, **session_kwargs)`` writes *source* to a file and returns
     a started :class:`Driver`. Extra files can be added via ``files={name: src}``."""
-    drivers: list[Driver] = []
 
     def start(source: str, files: dict[str, str] | None = None, **kwargs) -> Driver:
-        for name, src in (files or {}).items():
-            (tmp_path / name).write_text(textwrap.dedent(src))
+        _write_files(tmp_path, files)
         path = tmp_path / "main.py"
         path.write_text(textwrap.dedent(source))
-        session = DebugSession(str(path), **kwargs)
-        session.start()
-        driver = Driver(session)
-        drivers.append(driver)
-        return driver
+        return _start(DebugSession(str(path), **kwargs), drivers)
 
-    yield start
-    for d in drivers:
-        d.close()
+    return start
+
+
+@pytest.fixture
+def debug_module(tmp_path, drivers, monkeypatch):
+    """``debug_module(name, files, argv=None)`` writes *files* and debugs
+    ``python -m name`` from *tmp_path* as the working directory."""
+    monkeypatch.chdir(tmp_path)
+
+    def start(name: str, files: dict[str, str], argv: list[str] | None = None, **kwargs) -> Driver:
+        _write_files(tmp_path, files)
+        return _start(DebugSession.for_module(name, argv, **kwargs), drivers)
+
+    return start

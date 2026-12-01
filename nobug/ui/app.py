@@ -571,7 +571,7 @@ class NobugApp(App):
         old = self.session
         if self.running:
             old.terminate()  # unwind the in-flight run before launching a fresh one
-        self.session = DebugSession(old.path, old.argv[1:], instrument=old.instrument)
+        self.session = DebugSession(old.path, old.argv[1:], instrument=old.instrument, module=old.module)
         # Carry breakpoints and watches across the restart.
         self.session.breakpoints.restore(old.breakpoints.snapshot())
         self.session.watches.restore(old.watches.snapshot())
