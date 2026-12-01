@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import threading
 import traceback
+from types import FrameType, TracebackType
 
 from ..ipc import Bridge
 from .breakpoints import Breakpoints, normalize
@@ -136,7 +137,7 @@ class DebugSession:
                 source = fh.read()
             code = compile(source, self.path, "exec")
         except Exception as exc:
-            self.bridge.finish(PauseState(event="exception", message=f"Could not load {self.path}: {exc}"))
+            self.bridge.finish(PauseState(event="finished", message=f"Could not load {self.path}: {exc}"))
             return
 
         globs = {"__name__": "__main__", "__file__": self.path, "__builtins__": __builtins__}
@@ -170,6 +171,8 @@ class DebugSession:
             message = "Program terminated."
         except SystemExit as exc:
             message = f"Program exited (code {exc.code})."
+        except Exception as exc:
+            message = self._post_mortem(exc)
         except BaseException:
             message = "Program raised an unhandled exception:\n" + traceback.format_exc()
         finally:
@@ -177,8 +180,21 @@ class DebugSession:
             sys.stdout, sys.stderr, sys.stdin = old_out, old_err, old_in
             sys.argv = old_argv
             sys.path[:] = old_path
+            self._forget_user_modules()
             self._finished = True
             self.bridge.finish(PauseState(event="finished", message=message))
+
+    def _forget_user_modules(self) -> None:
+        """Drop the program's own modules from ``sys.modules`` so the next run
+        (a restart) imports them fresh from disk instead of reusing stale copies.
+        Stdlib and third-party modules stay cached; re-importing those is slow
+        and some compiled packages don't survive it."""
+        import sys
+
+        for name, module in list(sys.modules.items()):
+            path = getattr(module, "__file__", None)
+            if path and self._tracer.is_user_file(path):
+                del sys.modules[name]
 
     def _activate_venv(self) -> None:
         """Put the detected venv's site-packages ahead of ours on sys.path so the
@@ -208,34 +224,70 @@ class DebugSession:
 
     # -- pause assembly (runs on the debuggee thread) -------------------
     def _on_pause(self, frame, event: str) -> Command:
-        self._frame = frame
-        state = self._build_state(frame, event)
+        return self._pause(self._live_frames(frame), event)
+
+    def _post_mortem(self, exc: Exception) -> str:
+        """Pause on the user frame that raised an unhandled exception, like pdb's
+        post-mortem, so its stack and locals can be inspected before the program
+        ends. Returns the final status message."""
+        self._tracer.stop()  # inspecting the dead frames must not re-enter the tracer
+        frames = self._traceback_frames(exc.__traceback__)
+        tb = exc.__traceback__
+        while tb is not None and not self._tracer.is_user_file(tb.tb_frame.f_code.co_filename):
+            tb = tb.tb_next  # drop nobug's own exec() frame from the report
+        report = "".join(traceback.format_exception(type(exc), exc, tb))
+        if not frames or self._terminate.is_set():
+            return "Program raised an unhandled exception:\n" + report
+        self._pause(frames, "exception", "Unhandled exception (inspect, then c or q to end):\n" + report)
+        return f"Program ended with {type(exc).__name__}: {exc}"
+
+    def _pause(self, frames: list[tuple[FrameType, int]], event: str, message: str = "") -> Command:
+        self._frame = frames[0][0]
+        state = self._build_state(frames, event, message)
         self._paused = True
         command = self.bridge.pause(state)
         self._paused = False
         return command
 
-    def _build_state(self, frame, event: str) -> PauseState:
+    def _live_frames(self, frame: FrameType) -> list[tuple[FrameType, int]]:
+        """``(frame, line)`` pairs from *frame* out to the program's bottom frame."""
+        frames = []
+        f = frame
+        while f is not None:
+            frames.append((f, f.f_lineno))
+            if f is self._tracer.botframe:
+                break
+            f = f.f_back
+        return frames
+
+    def _traceback_frames(self, tb: TracebackType | None) -> list[tuple[FrameType, int]]:
+        """User frames of a traceback, innermost first. A finished frame no longer
+        links to its caller, so the traceback is the only record of the stack."""
+        frames = []
+        while tb is not None:
+            if self._tracer.is_user_file(tb.tb_frame.f_code.co_filename):
+                frames.append((tb.tb_frame, tb.tb_lineno))
+            tb = tb.tb_next
+        return frames[::-1]
+
+    def _build_state(self, frames: list[tuple[FrameType, int]], event: str, message: str = "") -> PauseState:
+        """Render a pause; *frames* is the stack as ``(frame, line)``, innermost first."""
+        frame, line = frames[0]
         file = frame.f_code.co_filename
-        line = frame.f_lineno
         line_text = self._source_line(file, line)
 
         stack: list[FrameSnapshot] = []
-        f = frame
-        while f is not None:
+        for f, f_line in frames:
             locs = [(name, describe(value)) for name, value in f.f_locals.items()]
             snap = FrameSnapshot(
                 func=f.f_code.co_name,
                 file=f.f_code.co_filename,
-                line=f.f_lineno,
+                line=f_line,
                 locals=locs,
             )
             if f is frame:
                 snap.changed = self._changed_locals(snap)
             stack.append(snap)
-            if f is self._tracer.botframe:
-                break
-            f = f.f_back
 
         watches = self.watches.evaluate(frame)
         self._mark_watch_changes(watches)
@@ -255,6 +307,7 @@ class DebugSession:
             line_result=resolve_line_result(line_text, frame) if line_text else None,
             ran_line_text=ran_line_text,
             ran_steps=ran_steps,
+            message=message,
         )
 
     def _changed_locals(self, snap: FrameSnapshot) -> set[str]:

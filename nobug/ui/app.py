@@ -155,7 +155,7 @@ class NobugApp(App):
         self.out.write("reloaded " + ", ".join(f.rsplit("/", 1)[-1] for f in changed))
 
     def _apply_state(self, state: PauseState) -> None:
-        if state.event != "line":
+        if state.event == "finished":
             self.running = False
             self.state = None
             self.source.set_current(None)
@@ -174,7 +174,11 @@ class NobugApp(App):
         self.source.set_current(state.line)
         self._set_next_eval()
         self._render_panels()
-        self._set_status("Paused")
+        if state.event == "exception":
+            self.out.write(state.message)
+            self._set_status("Crashed: inspect, then c/q")
+        else:
+            self._set_status("Paused")
 
     def _render_expr(self) -> None:
         """Render the expression panel, pointing ▶ at the step ``e`` resolves

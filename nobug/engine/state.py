@@ -124,7 +124,7 @@ class WatchValue:
 class PauseState:
     """Everything the UI needs to render a single pause."""
 
-    event: str = "line"               # "line" | "finished" | "exception"
+    event: str = "line"               # "line" | "exception" (post-mortem) | "finished"
     file: str = ""
     line: int = 0
     func: str = ""
@@ -138,4 +138,4 @@ class PauseState:
     # results). Set only when that line contained a call, empty otherwise.
     ran_line_text: str = ""
     ran_steps: list[ExprStep] = field(default_factory=list)
-    message: str = ""                 # used by "finished"/"exception"
+    message: str = ""                 # "finished" status, or the "exception" traceback

@@ -73,6 +73,13 @@ The `:` command bar accepts other pdb commands: `:break 42 if x > 3`, `:until`,
 `:display EXPR`, `:undisplay EXPR`, `:print EXPR`, `:clear N`, `:where`/`:bt`,
 `:run`/`:restart`, `:open PATH`, `:q`.
 
+## When Your Program Crashes
+
+If the program raises an exception that nothing catches, nobug pauses on the
+line that raised it instead of exiting. The traceback is printed to the console,
+and the stack, locals, watches, `u`/`d`, and `:print` all work as usual so you
+can see what went wrong. Press `c` or `q` to let the program end.
+
 ## Evaluation Caveats
 
 The expression panel resolves a line before it runs, so it has to avoid

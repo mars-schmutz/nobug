@@ -63,10 +63,10 @@ def test_runs_to_completion_with_output(debug):
     assert "30" in d.output
 
 
-def test_unhandled_exception_ends_program(debug):
+def test_unhandled_exception_ends_program_after_post_mortem(debug):
     d = debug("x = 1\nraise ValueError('boom')\n")
     state = d.run_to_end()
-    assert "ValueError: boom" in state.message
+    assert state.message == "Program ended with ValueError: boom"
 
 
 def test_stdin_round_trip(debug):
@@ -84,3 +84,14 @@ def test_quit_terminates(debug):
     d.wait()
     state = d.do(d.session.quit)
     assert state.message == "Program terminated."
+
+
+def test_restart_reimports_edited_user_module(debug, tmp_path):
+    files = {"helper.py": "VALUE = 1\n"}
+    first = debug("import helper\nprint('value', helper.VALUE)\n", files=files)
+    first.run_to_end()
+    (tmp_path / "helper.py").write_text("VALUE = 22\n")  # new size: same-second edits reuse .pyc otherwise
+    second = debug("import helper\nprint('value', helper.VALUE)\n")
+    second.run_to_end()
+    assert "value 1" in first.output
+    assert "value 22" in second.output

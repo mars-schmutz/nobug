@@ -20,10 +20,10 @@ async def _until(pilot, predicate) -> None:
         await pilot.pause(0.02)
 
 
-def run_ui(tmp_path, script):
-    """Run *script* (an async fn of ``(app, pilot)``) against PROGRAM in a headless app."""
+def run_ui(tmp_path, script, program: str = PROGRAM):
+    """Run *script* (an async fn of ``(app, pilot)``) against *program* in a headless app."""
     path = tmp_path / "main.py"
-    path.write_text(PROGRAM)
+    path.write_text(program)
 
     async def main():
         app = NobugApp(DebugSession(str(path)))
@@ -52,3 +52,14 @@ def test_break_command_then_continue(tmp_path):
         await _until(pilot, lambda: app.state and app.state.line == 4)
 
     run_ui(tmp_path, script)
+
+
+def test_crash_pauses_for_inspection(tmp_path):
+    async def script(app, pilot):
+        await pilot.press("c")
+        await _until(pilot, lambda: app.state and app.state.event == "exception")
+        assert app.source.current_line == 3
+        await pilot.press("c")
+        await _until(pilot, lambda: app.state is None)
+
+    run_ui(tmp_path, script, "total = 0\nitems = []\nprint(total / len(items))\n")
