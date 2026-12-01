@@ -23,7 +23,7 @@ from types import CodeType, FrameType, TracebackType
 from ..ipc import Bridge
 from .breakpoints import Breakpoints, normalize
 from .commands import Command
-from .exprstep import RECORDER_NAME, Recorder, instrument_source, resolve_line, resolve_line_result
+from .exprstep import RECORDER_NAME, instrument_source, resolve_line, resolve_line_result
 from .importhook import InstrumentingFinder
 from .state import FrameSnapshot, PauseState, WatchValue, describe
 from .tracer import DebuggeeExit, Tracer
@@ -79,10 +79,12 @@ class DebugSession:
         self.breakpoints = Breakpoints()
         self.watches = Watches()
         self.bridge = Bridge()
-        self._recorders: dict[str, Recorder] = {}  # per instrumented file, by normalized path
 
         package_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        self._tracer = Tracer(self._on_pause, self.breakpoints, package_dir)
+        self._tracer = Tracer(
+            self._on_pause, self.breakpoints, package_dir,
+            on_return=self._on_return if instrument else None,
+        )
 
         self._frame = None            # current frame while paused (UI evals against it)
         self._paused = False
@@ -94,7 +96,7 @@ class DebugSession:
 
         # For the post-run collapse: the previous pause location and the command
         # that resumed from it, so a step-over can resolve the line it just ran.
-        self._prev_pause: tuple[str, int] | None = None
+        self._prev_pause: tuple[FrameType, int] | None = None  # frame and line of the last pause
         self._last_resume: Command | None = None
 
         # Rendered values from the previous pause, to flag what changed.
@@ -195,7 +197,6 @@ class DebugSession:
             name = os.path.basename(path)
             self._emit_output(f"[nobug] expression instrumentation disabled for {name}: {exc}\n")
             return code, {}
-        self._recorders[normalize(path)] = recorder
         return code, {RECORDER_NAME: recorder}
 
     def _forget_user_modules(self) -> None:
@@ -239,6 +240,11 @@ class DebugSession:
     # -- pause assembly (runs on the debuggee thread) -------------------
     def _on_pause(self, frame, event: str) -> Command:
         return self._pause(self._live_frames(frame), event)
+
+    def _on_return(self, frame: FrameType) -> None:
+        recorder = frame.f_globals.get(RECORDER_NAME)
+        if recorder is not None:
+            recorder.frame_returned(frame)
 
     def _post_mortem(self, exc: Exception) -> str:
         """Pause on the user frame that raised an unhandled exception, like pdb's
@@ -307,7 +313,7 @@ class DebugSession:
         self._mark_watch_changes(watches)
 
         ran_line_text, ran_steps = self._ran_collapse()
-        self._prev_pause = (file, line)
+        self._prev_pause = (frame, line)
 
         return PauseState(
             event=event,
@@ -354,13 +360,15 @@ class DebugSession:
         """
         if self._last_resume != Command.STEP_OVER or self._prev_pause is None:
             return "", []
-        recorder = self._recorders.get(normalize(self._prev_pause[0]))
+        frame, line = self._prev_pause
+        file = frame.f_code.co_filename
+        recorder = frame.f_globals.get(RECORDER_NAME)
         if recorder is None:
             return "", []
-        ran_steps = recorder.steps_for_line(self._prev_pause[1])
+        ran_steps = recorder.steps_for_line(line, frame)
         if not any(s.opaque for s in ran_steps):
             return "", []
-        return self._source_line(*self._prev_pause), ran_steps
+        return self._source_line(file, line), ran_steps
 
     def _expr_steps(self, line_text: str, line: int, frame):
         """Sub-expressions of the line about to run, evaluated live.

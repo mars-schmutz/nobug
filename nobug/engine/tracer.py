@@ -49,8 +49,10 @@ class Tracer:
         on_pause: Callable,  # (frame, event) -> Command
         breakpoints: Breakpoints,
         package_dir: str,
+        on_return: Callable | None = None,  # (frame) -> None, as a user frame exits
     ) -> None:
         self.on_pause = on_pause
+        self.on_return = on_return
         self.breakpoints = breakpoints
         self._prefixes = _prefix_dirs()
         self._package_dir = os.path.realpath(package_dir)
@@ -123,6 +125,8 @@ class Tracer:
             return self._local_trace
         if event == "line":
             self._maybe_stop(frame)
+        elif event == "return" and self.on_return is not None:
+            self.on_return(frame)
         return self._local_trace
 
     def _should_stop(self, frame, file: str, line: int) -> bool:

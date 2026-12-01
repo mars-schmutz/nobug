@@ -117,3 +117,75 @@ def test_syntax_error_in_main_script(debug):
     state = d.wait()
     assert state.event == "finished"
     assert state.message.startswith("Could not load")
+
+
+def _ran(state):
+    return dict((s.text, s.value_text) for s in state.ran_steps)
+
+
+FACT = """\
+def fact(n):
+    if n <= 1:
+        return 1
+    result = n * fact(n - 1)
+    return result
+
+print(fact(4))
+"""
+
+
+def test_recursion_keeps_each_calls_values(debug):
+    d = debug(FACT)
+    d.wait()
+    d.session.breakpoints.set(d.path, 4, "n == 4")
+    d.do(d.session.cont)
+    ran = _ran(d.do(d.session.step_over))
+    assert (ran["n"], ran["n - 1"], ran["fact(n - 1)"]) == ("4", "3", "6")
+
+
+def test_inner_recursive_call_shows_its_own_values(debug):
+    d = debug(FACT)
+    d.wait()
+    d.session.breakpoints.set(d.path, 4, "n == 2")
+    d.do(d.session.cont)
+    ran = _ran(d.do(d.session.step_over))
+    assert (ran["n"], ran["fact(n - 1)"]) == ("2", "1")
+
+
+def test_step_over_yield_line_shows_values(debug):
+    src = """\
+    def double(x):
+        return x * 2
+
+    def gen():
+        for i in range(3):
+            yield double(i)
+
+    total = sum(gen())
+    print(total)
+    """
+    d = debug(src)
+    d.wait()
+    d.session.breakpoints.set(d.path, 6)
+    d.do(d.session.cont)
+    d.do(d.session.cont)                   # second pass: i == 1
+    d.session.breakpoints.clear(d.path, 6)
+    ran = _ran(d.do(d.session.step_over))
+    assert (ran["i"], ran["double(i)"]) == ("1", "2")
+
+
+def test_returned_frames_are_released(debug):
+    src = """\
+    def f(x):
+        return x + 1
+
+    for i in range(1000):
+        f(i)
+    print("done")
+    """
+    d = debug(src)
+    d.wait()
+    d.session.breakpoints.set(d.path, 6)
+    d.do(d.session.cont)
+    recorder = d.session._frame.f_globals["__nobug_record__"]
+    assert len(recorder._values) <= 2   # just the module frame (+ at most one other)

@@ -7,8 +7,9 @@ evaluating side-effect-free fragments against a paused frame can't reach.
 Each chosen node ``N`` is replaced by ``__nobug_record__(N, id)``, a call that
 stores the value and returns it unchanged. Passing the value straight through
 preserves evaluation order, ``and``/``or`` short-circuiting, and exceptions: a
-fragment that never runs simply never records. Captures are keyed by source
-span, so the resolver turns them into :class:`~nobug.engine.state.ExprStep`s.
+fragment that never runs simply never records. Captures are keyed by frame and
+source span, so recursive calls keep their own values and the resolver turns
+them into :class:`~nobug.engine.state.ExprStep`s.
 
 Some constructs are recorded only at their top level and never descended into,
 because wrapping inside them would change meaning or fail to compile:
@@ -26,6 +27,8 @@ from __future__ import annotations
 
 import ast
 import inspect
+from sys import _getframe
+from types import FrameType
 
 from ..state import ExprStep, short_repr
 
@@ -138,33 +141,56 @@ class _Instrumentor(ast.NodeTransformer):
 
 
 class Recorder:
-    """Holds the latest recorded value per node id, and renders ExprSteps.
+    """Holds the latest recorded value per node id, per frame, and renders ExprSteps.
 
     Injected into the debuggee's globals under :data:`RECORDER_NAME`.
     ``__call__`` does no ``repr`` or iteration, so it stays cheap and can't
     re-enter the tracer through a user ``__repr__``. Values are rendered lazily,
     at pause time, under the tracer's re-entrancy guard.
+
+    Values are kept per frame so recursive calls don't overwrite each other's.
+    A frame's values are released when it returns (see :meth:`frame_returned`),
+    except for the most recent one: stepping over a ``return`` or ``yield``
+    line ends the frame before the next pause, which still wants to show it.
     """
 
     def __init__(self, spans: dict[int, tuple[Span, str, bool]]) -> None:
         self._spans = spans
-        self._values: dict[int, object] = {}
+        self._values: dict[FrameType, dict[int, object]] = {}
+        self._last_returned: tuple[FrameType, dict[int, object]] | None = None
 
     def __call__(self, value: object, node_id: int) -> object:
         # Latest write wins, i.e. the most recent execution of this span.
-        self._values[node_id] = value
+        frame = _getframe(1)
+        try:
+            self._values[frame][node_id] = value
+        except KeyError:
+            self._values[frame] = {node_id: value}
         return value
 
-    def steps_for_line(self, lineno: int) -> list[ExprStep]:
-        """ExprSteps for every recorded span on *lineno*, innermost first."""
+    def frame_returned(self, frame: FrameType) -> None:
+        values = self._values.pop(frame, None)
+        if values is not None:
+            self._last_returned = (frame, values)
+
+    def _values_for(self, frame: FrameType) -> dict[int, object]:
+        if frame in self._values:
+            return self._values[frame]
+        if self._last_returned is not None and self._last_returned[0] is frame:
+            return self._last_returned[1]
+        return {}
+
+    def steps_for_line(self, lineno: int, frame: FrameType) -> list[ExprStep]:
+        """ExprSteps for every span on *lineno* recorded in *frame*, innermost first."""
+        recorded = self._values_for(frame)
         out: list[ExprStep] = []
         seen: set[tuple[int, int]] = set()
         for node_id, ((ln, col, end), text, is_opaque) in self._spans.items():
-            if ln != lineno or node_id not in self._values:
+            if ln != lineno or node_id not in recorded:
                 continue
             if (col, end) in seen:
                 continue
-            value = self._values[node_id]
+            value = recorded[node_id]
             if callable(value) or inspect.ismodule(value):
                 continue  # functions/classes/modules are noise
             seen.add((col, end))
