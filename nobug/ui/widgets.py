@@ -16,6 +16,9 @@ from pygments.lexers import PythonLexer
 from pygments.token import Comment, Keyword, Name, Number, String
 from rich.text import Text
 from textual.containers import VerticalScroll
+from textual.geometry import Size
+from textual.scroll_view import ScrollView
+from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import Static
 
@@ -318,8 +321,13 @@ class InfoPanel(VerticalScroll):
         self._body.update(renderable)
 
 
-class SourceView(VerticalScroll):
-    """Source panel with a gutter (breakpoints, current line, cursor)."""
+class SourceView(ScrollView):
+    """Source panel with a gutter (breakpoints, current line, cursor).
+
+    Built on Textual's line API: only the rows on screen are rendered, on
+    demand, so cursor moves and steps cost the same in a 30-line file as in a
+    3000-line one. State setters just record state and ``refresh()``.
+    """
 
     can_focus = True
     ALLOW_MAXIMIZE = True
@@ -327,7 +335,6 @@ class SourceView(VerticalScroll):
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self.border_title = "Source"
-        self._body = Static("", expand=True)
         self.file: str = ""
         self.lines: list[str] = []
         self._syntax: list[list[tuple[int, int, str]]] = []
@@ -341,32 +348,31 @@ class SourceView(VerticalScroll):
         self._inline_done: list[tuple[int, int]] = []
         self._next_span: tuple[int, int] | None = None
 
-    def compose(self):
-        yield self._body
-
     def load(self, file: str, lines: list[str]) -> None:
         self.file = file
         self.lines = [ln.rstrip("\n") for ln in lines]
         self._syntax = highlight_python(self.lines)
         self.cursor_line = min(self.cursor_line, max(1, len(self.lines)))
-        self.render_source()
+        widest = max((len(ln) for ln in self.lines), default=0)
+        self.virtual_size = Size(self._gutter_width() + widest + 1, len(self.lines))
+        self.refresh()
 
     def set_current(self, line: int | None) -> None:
         self.current_line = line
         self._next_span = None
         if line is not None:
             self.cursor_line = line
-        self.render_source()
+        self.refresh()
         self._scroll_to_focus()
 
     def set_next_eval(self, span: tuple[int, int] | None) -> None:
         """Highlight the sub-expression ``e`` resolves first on the current line."""
         self._next_span = span
-        self.render_source()
+        self.refresh()
 
     def set_breakpoints(self, lines: dict[int, bool]) -> None:
         self._breakpoints = lines
-        self.render_source()
+        self.refresh()
 
     def set_inline(
         self,
@@ -387,7 +393,7 @@ class SourceView(VerticalScroll):
         self._inline_hl = highlight
         self._inline_hl_kind = kind
         self._inline_done = done or []
-        self.render_source()
+        self.refresh()
 
     def clear_inline(self) -> None:
         if self._inline_line is None:
@@ -396,56 +402,66 @@ class SourceView(VerticalScroll):
         self._inline_text = ""
         self._inline_hl = None
         self._inline_done = []
-        self.render_source()
+        self.refresh()
 
     def move_cursor(self, delta: int) -> None:
         if not self.lines:
             return
         self.cursor_line = max(1, min(len(self.lines), self.cursor_line + delta))
-        self.render_source()
+        self.refresh()
         self._scroll_to_focus()
 
     def goto(self, line: int) -> None:
         if not self.lines:
             return
         self.cursor_line = max(1, min(len(self.lines), line))
-        self.render_source()
+        self.refresh()
         self._scroll_to_focus()
 
-    def render_source(self) -> None:
+    def render_line(self, y: int) -> Strip:
+        scroll_x, scroll_y = self.scroll_offset
+        idx = scroll_y + y + 1
+        width = self.scrollable_content_region.width
+        if idx > len(self.lines):
+            return Strip.blank(width, self.rich_style)
+        # The panel style goes underneath, so unstyled text keeps its background.
+        strip = Strip(list(self._line_text(idx).render(self.app.console))).apply_style(self.rich_style)
+        return strip.crop_extend(scroll_x, scroll_x + width, self.rich_style)
+
+    def _gutter_width(self) -> int:
+        return len(str(len(self.lines))) + 4 if self.lines else 5
+
+    def _line_text(self, idx: int) -> Text:
+        """Gutter plus source for line *idx* (1-based), with every highlight."""
         text = Text()
-        width = len(str(len(self.lines))) if self.lines else 1
-        for idx, line in enumerate(self.lines, start=1):
-            enabled = self._breakpoints.get(idx)
-            bp = " " if enabled is None else ("●" if enabled else "○")
-            cur = "▶" if idx == self.current_line else " "
-            gutter = f"{bp}{cur} {idx:>{width}} "
-            on_cursor = idx == self.cursor_line
-            gutter_style = "dim" if enabled is None else ("red" if enabled else "dim red")
-            text.append(gutter, style=gutter_style)
+        line = self.lines[idx - 1]
+        enabled = self._breakpoints.get(idx)
+        bp = " " if enabled is None else ("●" if enabled else "○")
+        cur = "▶" if idx == self.current_line else " "
+        width = len(str(len(self.lines)))
+        gutter_style = "dim" if enabled is None else ("red" if enabled else "dim red")
+        text.append(f"{bp}{cur} {idx:>{width}} ", style=gutter_style)
 
-            if idx == self._inline_line:
-                inline = self._inline_text or " "
-                spans = [(s, e, EVALUATED_INLINE_STYLE) for s, e in self._inline_done]
-                if self._inline_hl is not None:
-                    s, e = self._inline_hl
-                    hl = "bold black on yellow" if self._inline_hl_kind == "next" else "bold black on bright_green"
-                    spans.append((s, e, hl))
-                _paint_spans(text, inline, "yellow", spans)
-                text.append("\n")
-                continue
+        if idx == self._inline_line:
+            inline = self._inline_text or " "
+            spans = [(s, e, EVALUATED_INLINE_STYLE) for s, e in self._inline_done]
+            if self._inline_hl is not None:
+                s, e = self._inline_hl
+                hl = "bold black on yellow" if self._inline_hl_kind == "next" else "bold black on bright_green"
+                spans.append((s, e, hl))
+            _paint_spans(text, inline, "yellow", spans)
+            return text
 
-            row_bg = CURSOR_BG if on_cursor else (CURRENT_BG if idx == self.current_line else "")
-            spans = self._syntax_spans(idx, row_bg)
-            if idx == self.current_line and self._next_span is not None:
-                col, end = self._next_span
-                if 0 <= col < end <= len(line):
-                    spans.append((col, end, "bold black on yellow"))
-            # Pad empty lines with a space so the cursor/current highlight is
-            # still visible on otherwise-blank lines.
-            _paint_spans(text, line or " ", row_bg, spans)
-            text.append("\n")
-        self._body.update(text)
+        row_bg = CURSOR_BG if idx == self.cursor_line else (CURRENT_BG if idx == self.current_line else "")
+        spans = self._syntax_spans(idx, row_bg)
+        if idx == self.current_line and self._next_span is not None:
+            col, end = self._next_span
+            if 0 <= col < end <= len(line):
+                spans.append((col, end, "bold black on yellow"))
+        # Pad empty lines with a space so the cursor/current highlight is
+        # still visible on otherwise-blank lines.
+        _paint_spans(text, line or " ", row_bg, spans)
+        return text
 
     def _syntax_spans(self, idx: int, row_bg: str) -> list[tuple[int, int, str]]:
         """Token spans for line *idx*, each tinted with the row background so the

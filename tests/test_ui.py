@@ -128,3 +128,25 @@ def test_b_key_reports_number(tmp_path):
         assert "Cleared breakpoint at main.py:3" in _console(app)
 
     run_ui(tmp_path, script)
+
+
+def test_large_file_renders_only_visible_lines(tmp_path):
+    program = "".join(f"x{i} = {i}\n" for i in range(3000))
+
+    async def script(app, pilot):
+        source = app.source
+        rendered: list[int] = []
+        original = source._line_text
+        source._line_text = lambda idx: rendered.append(idx) or original(idx)
+
+        await pilot.press("j")
+        await pilot.pause()
+        assert 0 < len(rendered) <= 2 * source.size.height
+
+        await pilot.press("G")
+        await pilot.pause()
+        assert source.cursor_line == 3000
+        assert source.scroll_offset.y > 2900
+        assert 3000 in rendered[-source.size.height:]
+
+    run_ui(tmp_path, script, program)
