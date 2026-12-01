@@ -54,6 +54,7 @@ class Tracer:
         self.breakpoints = breakpoints
         self._prefixes = _prefix_dirs()
         self._package_dir = os.path.realpath(package_dir)
+        self._user_files: dict[str, bool] = {}  # co_filename -> is_user_file
 
         self.mode = Command.STEP_INTO  # stop on the first user line
         self.cmd_depth = 0
@@ -70,10 +71,20 @@ class Tracer:
 
     # -- file classification --------------------------------------------
     def is_user_file(self, path: str) -> bool:
-        """User code = not stdlib, not site-packages, not nobug itself."""
+        """User code = not stdlib, not site-packages, not nobug itself.
+
+        Memoized: this runs on every call event, including each call into the
+        expression recorder.
+        """
+        cached = self._user_files.get(path)
+        if cached is None:
+            cached = self._user_files[path] = self._classify(path)
+        return cached
+
+    def _classify(self, path: str) -> bool:
         if not path or path.startswith("<"):
             return False
-        rp = os.path.realpath(path)
+        rp = normalize(path)
         if rp.startswith(self._package_dir):
             return False
         return not any(rp.startswith(p) for p in self._prefixes)
@@ -116,13 +127,12 @@ class Tracer:
             return True
         if self.breakpoints.hits(file, line, frame):
             return True
-        depth = self._depth(frame)
         if self.mode == Command.STEP_INTO:
             return True
         if self.mode == Command.STEP_OVER:
-            return depth <= self.cmd_depth
+            return self._depth(frame) <= self.cmd_depth
         if self.mode == Command.STEP_OUT:
-            return depth < self.cmd_depth
+            return self._depth(frame) < self.cmd_depth
         return False  # CONTINUE
 
     def _maybe_stop(self, frame) -> None:

@@ -7,12 +7,18 @@ from the UI matches the filename CPython reports for a frame.
 
 from __future__ import annotations
 
+import functools
 import os
 import threading
 
 
+@functools.cache
 def normalize(path: str) -> str:
-    """Canonical key for a source file. Every filename comparison goes through it."""
+    """Canonical key for a source file. Every filename comparison goes through it.
+
+    Cached because the tracer calls it on every executed line, and ``realpath``
+    hits the filesystem each time.
+    """
     return os.path.realpath(path)
 
 
