@@ -95,3 +95,15 @@ def test_restart_reimports_edited_user_module(debug, tmp_path):
     second.run_to_end()
     assert "value 1" in first.output
     assert "value 22" in second.output
+
+
+def test_does_not_step_into_site_packages(debug, tmp_path):
+    site = tmp_path / "venv" / "lib" / "site-packages"
+    site.mkdir(parents=True)
+    (site / "thirdparty.py").write_text("def helper():\n    return 42\n")
+    d = debug(f"import sys\nsys.path.insert(0, {str(site)!r})\nimport thirdparty\nx = thirdparty.helper()\nprint(x)\n")
+    state = d.wait()
+    while state.line != 4:
+        state = d.do(d.session.step_over)
+    state = d.do(d.session.step_into)
+    assert (state.func, state.line) == ("<module>", 5)

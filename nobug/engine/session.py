@@ -18,12 +18,13 @@ from __future__ import annotations
 import os
 import threading
 import traceback
-from types import FrameType, TracebackType
+from types import CodeType, FrameType, TracebackType
 
 from ..ipc import Bridge
 from .breakpoints import Breakpoints, normalize
 from .commands import Command
-from .exprstep import RECORDER_NAME, instrument_source, resolve_line, resolve_line_result
+from .exprstep import RECORDER_NAME, Recorder, instrument_source, resolve_line, resolve_line_result
+from .importhook import InstrumentingFinder
 from .state import FrameSnapshot, PauseState, WatchValue, describe
 from .tracer import DebuggeeExit, Tracer
 from .venv import find_venv, site_packages
@@ -78,7 +79,7 @@ class DebugSession:
         self.breakpoints = Breakpoints()
         self.watches = Watches()
         self.bridge = Bridge()
-        self._recorder = None         # set in _run when instrumentation is enabled
+        self._recorders: dict[str, Recorder] = {}  # per instrumented file, by normalized path
 
         package_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self._tracer = Tracer(self._on_pause, self.breakpoints, package_dir)
@@ -135,33 +136,25 @@ class DebugSession:
         try:
             with open(self.path, "r", encoding="utf-8") as fh:
                 source = fh.read()
-            code = compile(source, self.path, "exec")
+            code, extra_globals = self._compile(source, self.path)
         except Exception as exc:
             self.bridge.finish(PauseState(event="finished", message=f"Could not load {self.path}: {exc}"))
             return
 
-        globs = {"__name__": "__main__", "__file__": self.path, "__builtins__": __builtins__}
-
-        # Rewrite the AST so sub-expressions report their real values as the
-        # program runs. If instrumentation trips over a construct we mishandle,
-        # fall back to the original code rather than fail the run.
-        if self.instrument:
-            try:
-                code, self._recorder = instrument_source(source, self.path)
-                globs[RECORDER_NAME] = self._recorder
-            except Exception as exc:
-                self._recorder = None
-                self._emit_output(f"[nobug] expression instrumentation disabled: {exc}\n")
+        globs = {"__name__": "__main__", "__file__": self.path, "__builtins__": __builtins__, **extra_globals}
 
         old_out, old_err, old_in = sys.stdout, sys.stderr, sys.stdin
         old_argv = sys.argv
         old_path = list(sys.path)
+        old_meta_path = list(sys.meta_path)
         sys.stdout = _StreamProxy(self)      # type: ignore[assignment]
         sys.stderr = _StreamProxy(self)      # type: ignore[assignment]
         sys.stdin = _StdinProxy(self)        # type: ignore[assignment]
         sys.argv = list(self.argv)
         self._activate_venv()
         sys.path.insert(0, os.path.dirname(os.path.abspath(self.path)))  # resolve sibling imports
+        if self.instrument:
+            sys.meta_path.insert(0, InstrumentingFinder(self._tracer.is_user_file, self._compile))
 
         message = "Program finished."
         self._tracer.start()
@@ -180,9 +173,30 @@ class DebugSession:
             sys.stdout, sys.stderr, sys.stdin = old_out, old_err, old_in
             sys.argv = old_argv
             sys.path[:] = old_path
+            sys.meta_path[:] = old_meta_path
             self._forget_user_modules()
             self._finished = True
             self.bridge.finish(PauseState(event="finished", message=message))
+
+    def _compile(self, source: str, path: str) -> tuple[CodeType, dict[str, object]]:
+        """Compile a user file, instrumented when enabled, for the main script
+        and the import hook alike. Returns the code and the globals it needs.
+
+        Instrumentation rewrites the AST so sub-expressions report their real
+        values as the program runs. If it trips over a construct we mishandle,
+        fall back to the original code rather than fail the run.
+        """
+        if not self.instrument:
+            return compile(source, path, "exec"), {}
+        try:
+            code, recorder = instrument_source(source, path)
+        except Exception as exc:
+            code = compile(source, path, "exec")  # a genuine syntax error surfaces here
+            name = os.path.basename(path)
+            self._emit_output(f"[nobug] expression instrumentation disabled for {name}: {exc}\n")
+            return code, {}
+        self._recorders[normalize(path)] = recorder
+        return code, {RECORDER_NAME: recorder}
 
     def _forget_user_modules(self) -> None:
         """Drop the program's own modules from ``sys.modules`` so the next run
@@ -338,14 +352,12 @@ class DebugSession:
         when that line held a call (or some other expression the live prediction
         can't show); otherwise the predictions already covered it.
         """
-        if (
-            self._last_resume != Command.STEP_OVER
-            or self._recorder is None
-            or self._prev_pause is None
-            or self._prev_pause[0] != self.path
-        ):
+        if self._last_resume != Command.STEP_OVER or self._prev_pause is None:
             return "", []
-        ran_steps = self._recorder.steps_for_line(self._prev_pause[1])
+        recorder = self._recorders.get(normalize(self._prev_pause[0]))
+        if recorder is None:
+            return "", []
+        ran_steps = recorder.steps_for_line(self._prev_pause[1])
         if not any(s.opaque for s in ran_steps):
             return "", []
         return self._source_line(*self._prev_pause), ran_steps

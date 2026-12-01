@@ -61,3 +61,59 @@ def test_instrumentation_preserves_semantics(debug):
         outputs.append(d.output)
     assert outputs[0] == outputs[1]
     assert "[0, 0, 2, 5] 0 [0, 2] '  5'" in outputs[0]
+
+
+HELPER = """\
+def triple(n):
+    return n * 3
+
+def run(n):
+    value = triple(n) + 1
+    return value
+"""
+
+
+def test_records_call_results_in_imported_module(debug):
+    d = debug("import helper\nprint(helper.run(2))\n", files={"helper.py": HELPER})
+    d.wait()
+    d.do(d.session.step_over)
+    state = d.do(d.session.step_into)
+    while (state.func, state.line) != ("run", 5):
+        state = d.do(d.session.step_over)
+    state = d.do(d.session.step_over)
+    assert ("triple(n)", "6") in [(s.text, s.value_text) for s in state.ran_steps]
+
+
+def test_imported_package_semantics_unchanged(debug, tmp_path):
+    (tmp_path / "pkg").mkdir()
+    files = {
+        "pkg/__init__.py": "from .util import shout\nNAME = __name__\n",
+        "pkg/util.py": "def shout(s):\n    return s.upper() + '!'\n",
+    }
+    src = "import pkg\nfrom pkg import util\nprint(pkg.shout('hi'), pkg.NAME, util.__package__, util.__spec__.name)\n"
+    outputs = []
+    for instrument in (False, True):
+        d = debug(src, files=files, instrument=instrument)
+        d.run_to_end()
+        outputs.append(d.output.splitlines()[-1])
+    assert outputs[0] == outputs[1] == "HI! pkg pkg pkg.util"
+
+
+def test_instrumented_modules_not_cached_as_bytecode(debug, tmp_path):
+    d = debug("import helper\nhelper.run(1)\n", files={"helper.py": HELPER})
+    d.run_to_end()
+    assert not (tmp_path / "__pycache__").exists()
+
+
+def test_syntax_error_in_imported_module_surfaces(debug):
+    d = debug("import broken\n", files={"broken.py": "def oops(:\n    pass\n"})
+    state = d.run_to_end()
+    assert "SyntaxError" in state.message or "SyntaxError" in d.output
+    assert "instrumentation disabled" not in d.output
+
+
+def test_syntax_error_in_main_script(debug):
+    d = debug("x = (\n")
+    state = d.wait()
+    assert state.event == "finished"
+    assert state.message.startswith("Could not load")

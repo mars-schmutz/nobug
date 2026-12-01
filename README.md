@@ -109,7 +109,8 @@ Two cases worth knowing about if the preview isn't what you expect:
 
 Everything else (user-defined functions, non-whitelisted builtins) isn't run early.
 Their real return values show up in the last evaluated view after you step
-over the line.
+over the line. This works in your script and in any of your own modules it
+imports, but not inside installed packages or the standard library.
 
 ## Virtual Environments
 

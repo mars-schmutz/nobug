@@ -87,6 +87,10 @@ class Tracer:
         rp = normalize(path)
         if rp.startswith(self._package_dir):
             return False
+        # Installed packages, including ones from the program's own virtualenv,
+        # which lives outside nobug's interpreter prefixes.
+        if any(part in ("site-packages", "dist-packages") for part in rp.split(os.sep)):
+            return False
         return not any(rp.startswith(p) for p in self._prefixes)
 
     # -- depth -----------------------------------------------------------
