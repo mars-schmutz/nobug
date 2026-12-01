@@ -333,7 +333,7 @@ class SourceView(VerticalScroll):
         self._syntax: list[list[tuple[int, int, str]]] = []
         self.current_line: int | None = None
         self.cursor_line: int = 1
-        self._breakpoints: set[int] = set()
+        self._breakpoints: dict[int, bool] = {}  # line -> enabled
         self._inline_line: int | None = None
         self._inline_text: str = ""
         self._inline_hl: tuple[int, int] | None = None
@@ -364,7 +364,7 @@ class SourceView(VerticalScroll):
         self._next_span = span
         self.render_source()
 
-    def set_breakpoints(self, lines: set) -> None:
+    def set_breakpoints(self, lines: dict[int, bool]) -> None:
         self._breakpoints = lines
         self.render_source()
 
@@ -416,11 +416,12 @@ class SourceView(VerticalScroll):
         text = Text()
         width = len(str(len(self.lines))) if self.lines else 1
         for idx, line in enumerate(self.lines, start=1):
-            bp = "●" if idx in self._breakpoints else " "
+            enabled = self._breakpoints.get(idx)
+            bp = " " if enabled is None else ("●" if enabled else "○")
             cur = "▶" if idx == self.current_line else " "
             gutter = f"{bp}{cur} {idx:>{width}} "
             on_cursor = idx == self.cursor_line
-            gutter_style = "red" if idx in self._breakpoints else "dim"
+            gutter_style = "dim" if enabled is None else ("red" if enabled else "dim red")
             text.append(gutter, style=gutter_style)
 
             if idx == self._inline_line:

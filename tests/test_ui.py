@@ -47,7 +47,7 @@ def test_step_keys_move_current_line(tmp_path):
 def test_break_command_then_continue(tmp_path):
     async def script(app, pilot):
         await pilot.press(":", *"break 4", "enter")
-        assert app.session.breakpoints.lines_for(app.source.file) == {4}
+        assert app.session.breakpoints.lines_for(app.source.file) == {4: True}
         await pilot.press("c")
         await _until(pilot, lambda: app.state and app.state.line == 4)
 
@@ -82,3 +82,49 @@ def test_restart_keeps_module_mode(tmp_path, monkeypatch):
             await pilot.press("q")
 
     asyncio.run(main())
+
+
+def _console(app) -> str:
+    return "\n".join(strip.text for strip in app.out.lines)
+
+
+def test_breakpoint_commands(tmp_path):
+    (tmp_path / "other.py").write_text("x = 1\n")
+
+    async def script(app, pilot):
+        async def cmd(text):  # typing is covered elsewhere; it's ~0.1s per key in the pilot
+            app._run_command(text)
+            await pilot.pause()
+
+        await cmd("break 3")
+        await cmd("break 4 if total > 1")
+        await cmd("break other.py:1")
+        await cmd("disable 1")
+        await cmd("break")
+        listing = _console(app)
+        assert "1 at main.py:3  (disabled)" in listing
+        assert "2 at main.py:4 if total > 1" in listing
+        assert "3 at other.py:1" in listing
+        assert app.source._breakpoints == {3: False, 4: True}
+
+        await cmd("clear 2")
+        await cmd("clear :3")
+        assert app.source._breakpoints == {}
+        await cmd("clear 9")
+        assert "no breakpoint number 9" in _console(app)
+        assert [b.number for b in app.session.breakpoints.all()] == [3]
+
+    run_ui(tmp_path, script)
+
+
+def test_b_key_reports_number(tmp_path):
+    async def script(app, pilot):
+        await pilot.press("j", "j", "b")
+        await pilot.pause()
+        assert "Breakpoint 1 at main.py:3" in _console(app)
+        assert app.source._breakpoints == {3: True}
+        await pilot.press("b")
+        await pilot.pause()
+        assert "Cleared breakpoint at main.py:3" in _console(app)
+
+    run_ui(tmp_path, script)

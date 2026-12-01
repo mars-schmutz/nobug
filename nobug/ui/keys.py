@@ -76,7 +76,9 @@ nobug commands
     z  zoom the focused panel full-screen (press again to restore)
 
   COMMAND BAR (:) 
-    :break N [if C]   :clear N     :until [N]    :display E
-    :undisplay E      :print E     :where /:bt   :run /:restart
-    :open PATH        :q
+    :break            list breakpoints (numbered)
+    :break LOC [if C] set; LOC is N, :N, or file.py:N
+    :clear NUM|LOC    :disable NUM...   :enable NUM...
+    :until [N]        :display E   :undisplay E  :print E
+    :where /:bt       :run /:restart   :open PATH   :q
 """

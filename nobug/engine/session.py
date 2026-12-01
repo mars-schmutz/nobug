@@ -23,7 +23,7 @@ import traceback
 from types import CodeType, FrameType, TracebackType
 
 from ..ipc import Bridge
-from .breakpoints import Breakpoints, normalize
+from .breakpoints import Breakpoint, Breakpoints, normalize
 from .commands import Command
 from .exprstep import RECORDER_NAME, instrument_source, resolve_line, resolve_line_result
 from .importhook import InstrumentingFinder
@@ -489,7 +489,7 @@ class DebugSession:
             self.bridge.send(Command.QUIT)
 
     # -- breakpoints / watches (thin pass-throughs) ---------------------
-    def toggle_breakpoint(self, file: str, line: int, condition: str | None = None) -> bool:
+    def toggle_breakpoint(self, file: str, line: int, condition: str | None = None) -> Breakpoint | None:
         return self.breakpoints.toggle(file, line, condition)
 
     def add_watch(self, expr: str) -> None:

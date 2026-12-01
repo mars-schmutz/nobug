@@ -32,6 +32,18 @@ git pull
 uv tool install . --reinstall
 ```
 
+## Usage
+
+```
+nobug script.py [args...]          # debug a script
+nobug -m package.module [args...]  # debug a module, like `python -m`
+nobug --no-instrument script.py    # faster, but no recorded call results
+```
+
+With `-m`, nobug finds the module from the current directory, sets up its
+package so relative imports work, and runs a package's `__main__.py` if you
+name the package itself.
+
 ## Development
 
 Run the test suite with `uv run pytest`.
@@ -69,9 +81,24 @@ gaps. Press `?` in the app for the full list.
 | `q`                                      | quit                         |
 | `:`                                      | command bar                  |
 
-The `:` command bar accepts other pdb commands: `:break 42 if x > 3`, `:until`,
-`:display EXPR`, `:undisplay EXPR`, `:print EXPR`, `:clear N`, `:where`/`:bt`,
-`:run`/`:restart`, `:open PATH`, `:q`.
+When a step leaves a function (`n` or `s` on its `return`, or `r`), nobug stops
+back on the line that called it, like pdb and gdb do, even if that line is
+halfway through running.
+
+The `:` command bar accepts other pdb commands: `:until`, `:display EXPR`,
+`:undisplay EXPR`, `:print EXPR`, `:where`/`:bt`, `:run`/`:restart`,
+`:open PATH`, `:q`.
+
+Breakpoints are numbered like pdb's and work across files:
+
+| Command                    | Action                                          |
+| -------------------------- | ----------------------------------------------- |
+| `:break`                   | list all breakpoints                            |
+| `:break LOC [if COND]`     | set one; `LOC` is `42`, `:42`, or `file.py:42`  |
+| `:clear N` / `:clear LOC`  | remove breakpoint number `N`, or the one at LOC |
+| `:disable N` / `:enable N` | turn breakpoints off/on without removing them   |
+
+Disabled breakpoints show as `○` in the gutter.
 
 ## When Your Program Crashes
 

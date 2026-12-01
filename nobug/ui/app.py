@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
+
 from textual import events
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, RichLog, Static
 
-from ..engine.breakpoints import normalize
+from ..engine.breakpoints import Breakpoint, normalize, parse_location
 from ..engine.session import DebugSession
 from ..engine.state import PauseState
 from . import keys
@@ -151,7 +153,7 @@ class NobugApp(App):
             return
         if self.source.file and normalize(self.source.file) in changed:
             self.source.load(self.source.file, self.session.source_lines(self.source.file))
-            self.source.set_breakpoints(self.session.breakpoints.lines_for(self.source.file))
+            self._refresh_gutter()
         self.out.write("reloaded " + ", ".join(f.rsplit("/", 1)[-1] for f in changed))
 
     def _apply_state(self, state: PauseState) -> None:
@@ -170,7 +172,7 @@ class NobugApp(App):
         self.source.clear_inline()
         if state.file != self.source.file:
             self.source.load(state.file, self.session.source_lines(state.file))
-        self.source.set_breakpoints(self.session.breakpoints.lines_for(state.file))
+        self._refresh_gutter()
         self.source.set_current(state.line)
         self._set_next_eval()
         self._render_panels()
@@ -298,10 +300,10 @@ class NobugApp(App):
     def _act_toggle_breakpoint(self) -> None:
         if not self.source.file:
             return
-        added = self.session.toggle_breakpoint(self.source.file, self.source.cursor_line)
-        self.source.set_breakpoints(self.session.breakpoints.lines_for(self.source.file))
-        verb = "set" if added else "cleared"
-        self.out.write(f"breakpoint {verb} at {self.source.file.rsplit('/', 1)[-1]}:{self.source.cursor_line}")
+        line = self.source.cursor_line
+        bp = self.session.toggle_breakpoint(self.source.file, line)
+        self._refresh_gutter()
+        self.out.write(self._bp_text("Breakpoint", bp) if bp else f"Cleared breakpoint at {self._short_path(self.source.file)}:{line}")
 
     def _act_print_expr(self) -> None:
         self._open_input("command", ":", "print ")
@@ -355,7 +357,7 @@ class NobugApp(App):
         frame = self.state.stack[self.frame_index]
         if frame.file != self.source.file:
             self.source.load(frame.file, self.session.source_lines(frame.file))
-            self.source.set_breakpoints(self.session.breakpoints.lines_for(frame.file))
+            self._refresh_gutter()
         self.source.goto(frame.line)
         self._set_next_eval()
         self._render_panels()
@@ -525,16 +527,16 @@ class NobugApp(App):
 
         try:
             if cmd in ("break", "b"):
-                line = int(args[0])
-                cond = text.split(" if ", 1)[1].strip() if " if " in text else None
-                self.session.breakpoints.set(file, line, cond)
-                self.source.set_breakpoints(self.session.breakpoints.lines_for(file))
-                self.out.write(f"breakpoint at {file.rsplit('/', 1)[-1]}:{line}" + (f" if {cond}" if cond else ""))
+                self._cmd_break(text, file)
             elif cmd in ("clear", "cl"):
-                line = int(args[0])
-                self.session.breakpoints.clear(file, line)
-                self.source.set_breakpoints(self.session.breakpoints.lines_for(file))
-                self.out.write(f"cleared breakpoint at {line}")
+                self._cmd_clear(args[0], file)
+            elif cmd in ("disable", "enable"):
+                if not args:
+                    raise ValueError("give breakpoint numbers")
+                for number in args:
+                    bp = self.session.breakpoints.set_enabled(int(number), cmd == "enable")
+                    self.out.write(self._bp_text(f"{cmd.capitalize()}d breakpoint", bp))
+                self._refresh_gutter()
             elif cmd in ("until", "unt", "u"):
                 line = int(args[0]) if args else self.source.cursor_line
                 self.session.run_to(file, line)
@@ -559,13 +561,64 @@ class NobugApp(App):
             elif cmd == "open":
                 path = args[0]
                 self.source.load(path, self.session.source_lines(path))
-                self.source.set_breakpoints(self.session.breakpoints.lines_for(path))
+                self._refresh_gutter()
             elif cmd in ("q", "quit"):
                 self._act_quit()
             else:
                 self.out.write(f"unknown command: {cmd}")
         except (IndexError, ValueError) as exc:
             self.out.write(f"bad command: {text}  ({exc})")
+
+    # -- breakpoint commands (pdb-style) ---------------------------------
+    def _cmd_break(self, text: str, file: str) -> None:
+        """``:break`` lists; ``:break LOC [if COND]`` sets, LOC as in parse_location."""
+        rest = text.split(None, 1)[1] if " " in text.strip() else ""
+        if not rest:
+            self._list_breakpoints()
+            return
+        spec, _, cond = rest.partition(" if ")
+        bp_file, line = parse_location(spec.strip(), file, self._search_dirs())
+        bp = self.session.breakpoints.set(bp_file, line, cond.strip() or None)
+        self._refresh_gutter()
+        self.out.write(self._bp_text("Breakpoint", bp))
+
+    def _cmd_clear(self, spec: str, file: str) -> None:
+        """``:clear N`` removes breakpoint number N; ``:clear LOC`` the one at LOC."""
+        if spec.isdigit():
+            bp = self.session.breakpoints.clear_number(int(spec))
+        else:
+            bp_file, line = parse_location(spec, file, self._search_dirs())
+            bp = self.session.breakpoints.clear(bp_file, line)
+            if bp is None:
+                raise ValueError(f"no breakpoint at {spec}")
+        self._refresh_gutter()
+        self.out.write(self._bp_text("Cleared breakpoint", bp))
+
+    def _list_breakpoints(self) -> None:
+        points = self.session.breakpoints.all()
+        if not points:
+            self.out.write("No breakpoints.")
+            return
+        self.out.write("\n".join(["Breakpoints:"] + [self._bp_text("", bp) for bp in points]))
+
+    def _bp_text(self, prefix: str, bp: Breakpoint) -> str:
+        text = f"{prefix} {bp.number} at {self._short_path(bp.file)}:{bp.line}".strip()
+        if bp.condition:
+            text += f" if {bp.condition}"
+        if not bp.enabled:
+            text += "  (disabled)"
+        return text if prefix else "  " + text
+
+    def _search_dirs(self) -> list[str]:
+        return [os.path.dirname(self.session.path)]
+
+    def _short_path(self, path: str) -> str:
+        """*path* relative to the program's folder when it's inside it."""
+        rel = os.path.relpath(path, os.path.dirname(self.session.path))
+        return path if rel.startswith("..") else rel
+
+    def _refresh_gutter(self) -> None:
+        self.source.set_breakpoints(self.session.breakpoints.lines_for(self.source.file))
 
     def _restart(self) -> None:
         old = self.session
