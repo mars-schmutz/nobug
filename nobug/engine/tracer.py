@@ -11,6 +11,12 @@ to the bottom frame. That keeps the logic independent of which frames we trace:
 * step over: stop at the next user line at this depth or shallower
 * step out:  stop at the next user line strictly shallower than this one
 * continue:  stop only at a breakpoint (or a one-shot "run to" target)
+
+When a step leaves the frame it started in, the caller is often mid-line (``print(f())``
+or ``return n * fact(n - 1)``) and won't produce another line event, so the step
+would run on past it. Instead the caller is switched to per-opcode events and we
+stop on its first instruction after the return, the way pdb and gdb land back in
+the caller.
 """
 
 from __future__ import annotations
@@ -60,6 +66,8 @@ class Tracer:
 
         self.mode = Command.STEP_INTO  # stop on the first user line
         self.cmd_depth = 0
+        self.cmd_frame = None   # the frame the last step command was issued in
+        self._return_target = None  # caller to stop in once cmd_frame returns
         self.botframe = None
         self.temp_stop: tuple[str, int] | None = None  # one-shot "run to"
         self._computing = False  # re-entrancy guard while building a PauseState
@@ -125,9 +133,33 @@ class Tracer:
             return self._local_trace
         if event == "line":
             self._maybe_stop(frame)
-        elif event == "return" and self.on_return is not None:
-            self.on_return(frame)
+        elif event == "opcode":
+            # Exception-handling instructions belong to no line; wait for one that does.
+            if frame is self._return_target and frame.f_lineno is not None:
+                self._pause(frame)
+        elif event == "return":
+            if frame is self.cmd_frame and self.mode != Command.CONTINUE:
+                self._stop_in_caller(frame)
+            if self.on_return is not None:
+                self.on_return(frame)
         return self._local_trace
+
+    def _stop_in_caller(self, frame) -> None:
+        """Arrange to stop as soon as control is back in the nearest traced
+        caller (stdlib frames in between, like ``sorted`` calling a key, aren't
+        traced and are skipped)."""
+        caller = frame.f_back
+        while caller is not None and caller.f_trace is None:
+            caller = caller.f_back
+        if caller is None:
+            return  # the program itself is ending
+        caller.f_trace_opcodes = True
+        self._return_target = caller
+
+    def _clear_return_target(self) -> None:
+        if self._return_target is not None:
+            self._return_target.f_trace_opcodes = False
+            self._return_target = None
 
     def _should_stop(self, frame, file: str, line: int) -> bool:
         if self.temp_stop is not None and normalize(file) == self.temp_stop[0] and line == self.temp_stop[1]:
@@ -144,10 +176,11 @@ class Tracer:
         return False  # CONTINUE
 
     def _maybe_stop(self, frame) -> None:
-        file = frame.f_code.co_filename
-        line = frame.f_lineno
-        if not self._should_stop(frame, file, line):
-            return
+        if self._should_stop(frame, frame.f_code.co_filename, frame.f_lineno):
+            self._pause(frame)
+
+    def _pause(self, frame) -> None:
+        self._clear_return_target()
 
         # Build the PauseState and block for the user's command with tracing
         # suppressed, so evaluating watches / reprs / sub-expressions (which may
@@ -165,3 +198,4 @@ class Tracer:
             raise DebuggeeExit
         self.mode = command
         self.cmd_depth = self._depth(frame)
+        self.cmd_frame = frame
