@@ -281,17 +281,26 @@ class NobugApp(App):
             event.stop()
 
     # -- actions: debug control -----------------------------------------
+    def _resume(self, command) -> None:
+        if self.session.paused:
+            command()
+            self._set_status("Running…")
+
     def _act_step_into(self) -> None:
-        self.session.step_into()
+        self._resume(self.session.step_into)
 
     def _act_step_over(self) -> None:
-        self.session.step_over()
+        self._resume(self.session.step_over)
 
     def _act_step_out(self) -> None:
-        self.session.step_out()
+        self._resume(self.session.step_out)
 
     def _act_continue_(self) -> None:
-        self.session.cont()
+        self._resume(self.session.cont)
+
+    def _act_interrupt(self) -> None:
+        if self.session.interrupt():
+            self._set_status("Pausing…")
 
     def _act_quit(self) -> None:
         self.session.quit()

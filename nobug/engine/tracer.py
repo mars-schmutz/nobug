@@ -71,6 +71,8 @@ class Tracer:
         self.botframe = None
         self.temp_stop: tuple[str, int] | None = None  # one-shot "run to"
         self._computing = False  # re-entrancy guard while building a PauseState
+        # Set from the UI thread to stop at the next user line, whatever the mode.
+        self.interrupt_requested = False
 
     # -- lifecycle -------------------------------------------------------
     def start(self) -> None:
@@ -162,6 +164,8 @@ class Tracer:
             self._return_target = None
 
     def _should_stop(self, frame, file: str, line: int) -> bool:
+        if self.interrupt_requested:
+            return True
         if self.temp_stop is not None and normalize(file) == self.temp_stop[0] and line == self.temp_stop[1]:
             self.temp_stop = None
             return True
@@ -190,6 +194,8 @@ class Tracer:
             command = self.on_pause(frame, "line")
         finally:
             self._computing = False
+            # Already paused, so a request made meanwhile has been answered.
+            self.interrupt_requested = False
 
         if command == Command.QUIT:
             # Unwind the debuggee's stack so the thread ends cleanly: its

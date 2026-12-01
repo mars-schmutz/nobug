@@ -69,6 +69,7 @@ gaps. Press `?` in the app for the full list.
 | `n`                                      | step over                    |
 | `r`                                      | step out                     |
 | `c`                                      | continue                     |
+| `ctrl+c` / `i`                           | pause the running program    |
 | `b`                                      | breakpoint at cursor         |
 | `u`/`d`                                  | stack frame up/down          |
 | `p` / `P`                                | print / pin expression       |

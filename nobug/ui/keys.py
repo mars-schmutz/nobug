@@ -19,6 +19,8 @@ DEBUG_KEYS = {
     "n": "step_over",          # pdb n
     "r": "step_out",           # pdb r (gdb finish)
     "c": "continue_",          # pdb c
+    "ctrl+c": "interrupt",     # pdb ctrl+c, pause a running program
+    "i": "interrupt",          # same, for terminals that eat ctrl+c
     "b": "toggle_breakpoint",  # pdb b, at the source cursor line
     "p": "print_expr",         # pdb p, opens ':print '
     "P": "pin_expr",           # opens ':display '
@@ -63,6 +65,7 @@ nobug commands
   DEBUG CONTROL
     s  step into       n  step over      r  step out (return)
     c  continue        b  toggle breakpoint at cursor line
+    ctrl+c / i         pause the running program (e.g. an infinite loop)
     u  frame up        d  frame down
     p  print/eval expr P  pin (display) expr      q  quit
     e  resolve current line in-line, one value per press (Thonny-style)

@@ -492,6 +492,14 @@ class DebugSession:
             self._tracer.temp_stop = (normalize(file), line)
             self.bridge.send(Command.CONTINUE)
 
+    def interrupt(self) -> bool:
+        """Ask the running program to pause at its next line of user code.
+        Returns False if it isn't running."""
+        if self._paused or self._finished or self._thread is None:
+            return False
+        self._tracer.interrupt_requested = True
+        return True
+
     def quit(self) -> None:
         if self._paused:
             self.bridge.send(Command.QUIT)
