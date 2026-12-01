@@ -20,7 +20,7 @@ import importlib.util
 import os
 import threading
 import traceback
-from types import CodeType, FrameType, TracebackType
+from types import CodeType, FrameType, ModuleType, TracebackType
 
 from ..ipc import Bridge
 from .breakpoints import Breakpoint, Breakpoints, normalize
@@ -161,7 +161,11 @@ class DebugSession:
             self.bridge.finish(PauseState(event="finished", message=f"Could not load {self.path}: {exc}"))
             return
 
-        globs = {"__name__": "__main__", "__file__": self.path, "__builtins__": __builtins__, **extra_globals}
+        # A real module registered as __main__, like runpy does, so pickle,
+        # typing.get_type_hints, etc. can find the program's own classes.
+        main = ModuleType("__main__")
+        globs = main.__dict__
+        globs.update({"__file__": self.path, "__builtins__": __builtins__, **extra_globals})
         if self.module:
             globs["__package__"] = self.module.rpartition(".")[0]
             globs["__spec__"] = importlib.util.spec_from_file_location(self.module, self.path)
@@ -170,12 +174,14 @@ class DebugSession:
         old_argv = sys.argv
         old_path = list(sys.path)
         old_meta_path = list(sys.meta_path)
+        old_main = sys.modules.get("__main__")
         sys.stdout = _StreamProxy(self)      # type: ignore[assignment]
         sys.stderr = _StreamProxy(self)      # type: ignore[assignment]
         sys.stdin = _StdinProxy(self)        # type: ignore[assignment]
         sys.argv = list(self.argv)
         self._activate_venv()
         sys.path.insert(0, self._import_root)
+        sys.modules["__main__"] = main
         if self.instrument:
             sys.meta_path.insert(0, InstrumentingFinder(self._tracer.is_user_file, self._compile))
 
@@ -202,6 +208,8 @@ class DebugSession:
             sys.path[:] = old_path
             sys.meta_path[:] = old_meta_path
             self._forget_user_modules()
+            if old_main is not None:
+                sys.modules["__main__"] = old_main
             self._finished = True
             self.bridge.finish(PauseState(event="finished", message=message))
 
@@ -214,11 +222,11 @@ class DebugSession:
         fall back to the original code rather than fail the run.
         """
         if not self.instrument:
-            return compile(source, path, "exec"), {}
+            return compile(source, path, "exec", dont_inherit=True), {}
         try:
             code, recorder = instrument_source(source, path)
         except Exception as exc:
-            code = compile(source, path, "exec")  # a genuine syntax error surfaces here
+            code = compile(source, path, "exec", dont_inherit=True)  # a genuine syntax error surfaces here
             name = os.path.basename(path)
             self._emit_output(f"[nobug] expression instrumentation disabled for {name}: {exc}\n")
             return code, {}

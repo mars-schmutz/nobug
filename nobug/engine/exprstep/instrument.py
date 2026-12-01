@@ -130,6 +130,37 @@ class _Instrumentor(ast.NodeTransformer):
     def visit_Lambda(self, node: ast.Lambda) -> ast.AST:
         return node  # a function object: noise, and a separate scope
 
+    # -- annotations are left alone --------------------------------------
+    # They're evaluated lazily (PEP 649) and introspected as source text by
+    # annotationlib, dataclasses and inspect, which would see the wrapper.
+    def visit_arg(self, node: ast.arg) -> ast.AST:
+        return node
+
+    def _visit_def(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:
+        node.decorator_list = [self.visit(d) for d in node.decorator_list]
+        node.args = self.visit(node.args)
+        node.body = [self.visit(stmt) for stmt in node.body]
+        return node
+
+    visit_FunctionDef = _visit_def
+    visit_AsyncFunctionDef = _visit_def
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
+        node.decorator_list = [self.visit(d) for d in node.decorator_list]
+        node.bases = [self.visit(b) for b in node.bases]
+        node.keywords = [self.visit(k) for k in node.keywords]
+        node.body = [self.visit(stmt) for stmt in node.body]
+        return node
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AST:
+        node.target = self.visit(node.target)
+        if node.value is not None:
+            node.value = self.visit(node.value)
+        return node
+
+    def visit_TypeAlias(self, node: ast.TypeAlias) -> ast.AST:
+        return node
+
     if hasattr(ast, "match_case"):  # Python 3.10+
 
         def visit_match_case(self, node: "ast.match_case") -> ast.AST:
@@ -219,5 +250,5 @@ def instrument_source(source: str, filename: str) -> tuple[object, Recorder]:
     transformer = _Instrumentor(source.splitlines())
     new_tree = transformer.visit(ast.parse(source, filename=filename, mode="exec"))
     ast.fix_missing_locations(new_tree)
-    code = compile(new_tree, filename, "exec")
+    code = compile(new_tree, filename, "exec", dont_inherit=True)
     return code, Recorder(transformer.spans)
