@@ -32,6 +32,10 @@ git pull
 uv tool install . --reinstall
 ```
 
+## Development
+
+Run the test suite with `uv run pytest`.
+
 ## UI
 
 - **Source**: File to debug.
@@ -124,5 +128,4 @@ version than the one running nobug may fail to import compiled packages.
 
 - It would be nice to support different themes
 - Syntax highlighting
-- Save breakpoints to an sqlite db for convenience?
 - Evaluation support for `list` and `set` builtins
