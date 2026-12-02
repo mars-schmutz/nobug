@@ -208,6 +208,8 @@ class NobugApp(App):
         if state is None:
             return
         frame = state.stack[self.frame_index] if state.stack else None
+        if frame is not None and frame.locals is None:
+            frame.locals = self.session.frame_locals(self.frame_index) or []
         self._render_expr()
         self.watch.set_content(format_watches(self._watches))
         stack_text = format_stack(state.stack, self.frame_index)

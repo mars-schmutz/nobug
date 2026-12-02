@@ -76,3 +76,25 @@ def test_u_then_print_and_display_use_caller(tmp_path):
         assert [w.value.text for w in app._watches] == ["6"]
 
     run_ui(tmp_path, script, PROGRAM)
+
+
+def test_outer_frames_are_described_on_demand(debug):
+    d = debug(PROGRAM)
+    state = _pause_in_inner(d)
+    assert [name for name, _ in state.stack[0].locals] == ["x", "y"]
+    assert all(f.locals is None for f in state.stack[1:])
+    assert {name: v.text for name, v in d.session.frame_locals(1)} == {"x": "5", "label": "'outer'"}
+    module = {name for name, _ in d.session.frame_locals(2)}
+    assert {"inner", "outer"} <= module
+    assert not any(name.startswith("__") for name in module)
+
+
+def test_u_shows_caller_locals(tmp_path):
+    async def script(app, pilot):
+        app.session.breakpoints.set(app.session.path, 3)
+        app._act_continue_()
+        await _until(pilot, lambda: app.state and app.state.line == 3)
+        await pilot.press("u")
+        assert {name for name, _ in app.state.stack[1].locals} == {"x", "label"}
+
+    run_ui(tmp_path, script, PROGRAM)

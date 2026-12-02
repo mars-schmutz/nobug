@@ -82,13 +82,15 @@ class FrameSnapshot:
     """One frame in the call stack at a pause, with its own locals.
 
     Per-frame locals let the UI walk the stack with ``u``/``d`` and show each
-    frame's variables, the way pdb does.
+    frame's variables, the way pdb does. Only the innermost frame's are filled
+    in at the pause; the rest are ``None`` until the UI asks for them, since an
+    outer module frame can hold thousands of globals.
     """
 
     func: str
     file: str
     line: int
-    locals: list[tuple[str, "ValueRepr"]] = field(default_factory=list)
+    locals: list[tuple[str, "ValueRepr"]] | None = None
     changed: set[str] = field(default_factory=set)
 
 

@@ -90,6 +90,9 @@ The `:` command bar accepts other pdb commands: `:until`, `:display EXPR`,
 `:undisplay EXPR`, `:print EXPR`, `:where`/`:bt`, `:run`/`:restart`,
 `:open PATH`, `:q`.
 
+After `u`/`d`, `:print` and the watches use the selected frame's variables,
+like pdb.
+
 Breakpoints are numbered like pdb's and work across files:
 
 | Command                    | Action                                          |

@@ -24,7 +24,7 @@ def test_pauses_at_raising_frame_with_stack(debug):
     assert (state.event, state.func, state.line) == ("exception", "average", 3)
     assert [f.func for f in state.stack] == ["average", "report", "<module>"]
     assert [f.line for f in state.stack] == [3, 7, 9]
-    assert dict((k, v.text) for k, v in state.stack[1].locals)["name"] == "'b'"
+    assert dict((k, v.text) for k, v in d.session.frame_locals(1))["name"] == "'b'"
 
 
 def test_traceback_message_hides_nobug_frames(debug):

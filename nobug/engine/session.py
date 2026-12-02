@@ -28,7 +28,7 @@ from .commands import Command
 from .exprstep import RECORDER_NAME, instrument_source, resolve_line, resolve_line_result
 from .importhook import InstrumentingFinder
 from .target import find_module_file
-from .state import FrameSnapshot, PauseState, WatchValue, describe
+from .state import FrameSnapshot, PauseState, ValueRepr, WatchValue, describe
 from .tracer import DebuggeeExit, Tracer
 from .venv import find_venv, site_packages
 from .watches import Watches
@@ -65,6 +65,13 @@ class _StdinProxy:
 
     def isatty(self) -> bool:
         return False
+
+
+def _describe_locals(frame: FrameType) -> list[tuple[str, ValueRepr]]:
+    """A frame's variables, minus dunders (``__builtins__``, ``__spec__``,
+    nobug's ``__nobug_record__``, ...) that are noise to a learner."""
+    return [(name, describe(value)) for name, value in frame.f_locals.items()
+            if not (name.startswith("__") and name.endswith("__"))]
 
 
 class DebugSession:
@@ -330,18 +337,10 @@ class DebugSession:
         file = frame.f_code.co_filename
         line_text = self._source_line(file, line)
 
-        stack: list[FrameSnapshot] = []
-        for f, f_line in frames:
-            locs = [(name, describe(value)) for name, value in f.f_locals.items()]
-            snap = FrameSnapshot(
-                func=f.f_code.co_name,
-                file=f.f_code.co_filename,
-                line=f_line,
-                locals=locs,
-            )
-            if f is frame:
-                snap.changed = self._changed_locals(snap)
-            stack.append(snap)
+        stack = [FrameSnapshot(func=f.f_code.co_name, file=f.f_code.co_filename, line=f_line)
+                 for f, f_line in frames]
+        stack[0].locals = _describe_locals(frame)
+        stack[0].changed = self._changed_locals(stack[0])
 
         watches = self.watches.evaluate(frame)
         self._mark_watch_changes(watches)
@@ -534,6 +533,11 @@ class DebugSession:
         except Exception as exc:
             return f"{exc.__class__.__name__}: {exc}"
         return describe(value).text
+
+    def frame_locals(self, frame_index: int) -> list[tuple[str, ValueRepr]] | None:
+        """Describe an outer frame's variables on demand. UI thread."""
+        frame = self._selected_frame(frame_index)
+        return None if frame is None else _describe_locals(frame)
 
     def watch_values(self, frame_index: int = 0) -> list[WatchValue]:
         """Re-evaluate the watches in a frame of the paused stack, for when the
