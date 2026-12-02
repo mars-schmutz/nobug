@@ -22,7 +22,7 @@ from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import Static
 
-from ..engine.state import ExprStep, FrameSnapshot, ValueRepr, WatchValue
+from ..engine.state import ExprStep, FrameSnapshot, InlineView, ValueRepr, WatchValue
 
 
 # Distinct colour for values already resolved on the in-line ("e") view, so
@@ -209,6 +209,18 @@ def format_expr(
         text.append("\nlast evaluated\n", style="bold")
         text.append(ran_line_text.strip() + "\n", style="dim")
         _append_steps(text, ran_steps)
+    return text
+
+
+def format_inline(view: InlineView) -> Text:
+    """The expression panel while stepping through a line with ``e``/``E``:
+    the line as evaluated so far, each value it took, and what runs next."""
+    text = Text()
+    text.append(view.text.strip() + "\n", style="bold")
+    _append_steps(text, view.steps, active=len(view.steps))
+    if view.kind == "before":
+        text.append("▶ next: ", style="bold yellow")
+        text.append((view.focus_text or "…") + "\n", style="yellow")
     return text
 
 

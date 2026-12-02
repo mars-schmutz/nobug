@@ -24,7 +24,8 @@ DEBUG_KEYS = {
     "b": "toggle_breakpoint",  # pdb b, at the source cursor line
     "p": "print_expr",         # pdb p, opens ':print '
     "P": "pin_expr",           # opens ':display '
-    "e": "eval_inline",        # step the current line's sub-exprs in-line (Thonny-style)
+    "e": "expr_into",          # Thonny F7: next piece of the line, entering calls
+    "E": "expr_over",          # Thonny F6: finish the highlighted piece, show its value
     "u": "frame_up",           # pdb u, toward the caller
     "d": "frame_down",         # pdb d, toward the callee
     "q": "quit",               # pdb q
@@ -68,7 +69,8 @@ nobug commands
     ctrl+c / i         pause the running program (e.g. an infinite loop)
     u  frame up        d  frame down
     p  print/eval expr P  pin (display) expr      q  quit
-    e  resolve current line in-line, one value per press (Thonny-style)
+    e  evaluate the line one piece at a time, entering calls (Thonny F7)
+    E  finish the highlighted piece and show its value (Thonny F6)
 
   NAVIGATION (vim)
     j/k  down/up       h/l  collapse/expand   gg/G  top/bottom

@@ -26,6 +26,8 @@ from ..ipc import Bridge
 from .breakpoints import Breakpoint, Breakpoints, normalize
 from .commands import Command
 from .exprstep import RECORDER_NAME, instrument_source, resolve_line, resolve_line_result
+from .exprstep.instrument import recorder_globals
+from .exprstep.live import render as render_inline
 from .importhook import InstrumentingFinder
 from .target import find_module_file
 from .state import FrameSnapshot, PauseState, ValueRepr, WatchValue, describe
@@ -232,13 +234,13 @@ class DebugSession:
         if not self.instrument:
             return compile(source, path, "exec", dont_inherit=True), {}
         try:
-            code, recorder = instrument_source(source, path)
+            code, recorder = instrument_source(source, path, hook=self._tracer)
         except Exception as exc:
             code = compile(source, path, "exec", dont_inherit=True)  # a genuine syntax error surfaces here
             name = os.path.basename(path)
             self._emit_output(f"[nobug] expression instrumentation disabled for {name}: {exc}\n")
             return code, {}
-        return code, {RECORDER_NAME: recorder}
+        return code, recorder_globals(recorder)
 
     def _forget_user_modules(self) -> None:
         """Drop the program's own modules from ``sys.modules`` so the next run
@@ -341,6 +343,12 @@ class DebugSession:
                  for f, f_line in frames]
         stack[0].locals = _describe_locals(frame)
         stack[0].changed = self._changed_locals(stack[0])
+        for (f, _), snap in zip(frames, stack):
+            view = self._tracer.views.get(f)
+            if view is not None:
+                snap.inline = render_inline(view, self.source_lines(snap.file))
+        # Mid-expression, the line-ahead preview no longer describes what's next.
+        stepping = stack[0].inline is not None
 
         watches = self.watches.evaluate(frame)
         self._mark_watch_changes(watches)
@@ -356,8 +364,8 @@ class DebugSession:
             line_text=line_text,
             stack=stack,
             watches=watches,
-            expr_steps=self._expr_steps(line_text, line, frame),
-            line_result=resolve_line_result(line_text, frame) if line_text else None,
+            expr_steps=[] if stepping else self._expr_steps(line_text, line, frame),
+            line_result=None if stepping or not line_text else resolve_line_result(line_text, frame),
             ran_line_text=ran_line_text,
             ran_steps=ran_steps,
             message=message,
@@ -487,6 +495,18 @@ class DebugSession:
         if self._paused:
             self._last_resume = Command.CONTINUE
             self.bridge.send(Command.CONTINUE)
+
+    def expr_into(self) -> None:
+        """Thonny's step into (F7): the next expression step, entering calls."""
+        if self._paused:
+            self._last_resume = Command.EXPR_INTO
+            self.bridge.send(Command.EXPR_INTO)
+
+    def expr_over(self) -> None:
+        """Thonny's step over (F6): finish the focused piece and show its value."""
+        if self._paused:
+            self._last_resume = Command.EXPR_OVER
+            self.bridge.send(Command.EXPR_OVER)
 
     def run_to(self, file: str, line: int) -> None:
         if self._paused:

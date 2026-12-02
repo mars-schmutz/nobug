@@ -52,8 +52,8 @@ Run the test suite with `uv run pytest`.
 
 - **Source**: File to debug.
 - **Expression**: the current line broken into its sub-expressions and their
-  values (e.g. `subtotal + price → 100`), updated every step. Press `e` to
-  collapse the line in place.
+  values (e.g. `subtotal + price → 100`), updated every step. While you step
+  through a line with `e`/`E`, it lists each value the line has produced so far.
 - **Watches**: pinned variables that re-evaluate each step.
 - **Stack / Locals**: the call stack and the selected frame's variables.
 - **Console**: the program's own stdout/stdin.
@@ -73,7 +73,8 @@ gaps. Press `?` in the app for the full list.
 | `b`                                      | breakpoint at cursor         |
 | `u`/`d`                                  | stack frame up/down          |
 | `p` / `P`                                | print / pin expression       |
-| `e`                                      | resolve current line in-line |
+| `e`                                      | evaluate the next piece      |
+| `E`                                      | finish the highlighted piece |
 | `j`/`k`                                  | move cursor down/up          |
 | `gg`/`G`                                 | top / bottom                 |
 | `ctrl+d`/`ctrl+u`                        | half-page                    |
@@ -111,9 +112,37 @@ line that raised it instead of exiting. The traceback is printed to the console,
 and the stack, locals, watches, `u`/`d`, and `:print` all work as usual so you
 can see what went wrong. Press `c` or `q` to let the program end.
 
+## Stepping Through Expressions
+
+`e` and `E` work like Thonny's Step into (F7) and Step over (F6). Each press
+runs the program a little further, and the source line shows how far it has
+got: pieces that have run are replaced by their values, and the piece about to
+run is highlighted in yellow, or in green once it has just become a value.
+
+For `my_func(2)`, pressing `e` highlights the call, then the `2`, then the call
+again (its arguments are ready), and then steps into `my_func`. Keep pressing
+`e` and you come back out to see `my_func(2)` replaced by `4`. Pressing `E` at
+any point finishes the highlighted piece in one go, so `E` on the call shows the
+`4` straight away. `E` at the start of a line runs the whole statement (a
+whole loop, for `for` or `while`), stopping early at a breakpoint.
+
+Values come from the program actually running, so calls run once, at the moment
+they really happen, with any side effects. `s`, `n`, `r`, and `c` still work from
+the middle of a line, and `u` shows how far a caller has got with the line that
+called into the current function.
+
+Two differences from Thonny: the progress is drawn on the source line itself, so
+only the line being evaluated is shown for an expression that spans several
+lines; and `E` stops to show the result of the piece it finished (like the `4`
+above) before moving on, where Thonny sometimes skips straight to the next
+statement.
+
+With `--no-instrument`, nothing reports its value as it runs, so `e` falls back
+to the preview described below and `E` steps over the line.
+
 ## Evaluation Caveats
 
-The expression panel resolves a line before it runs, so it has to avoid
+The expression panel predicts a line before it runs, so it has to avoid
 changing your program just by looking at it. It only evaluates sub-expressions
 that can't have side effects, so it won't evaluate `await`, `yield`, walrus (`:=`), or function
 calls.
@@ -139,9 +168,10 @@ Two cases worth knowing about if the preview isn't what you expect:
   side effects (`str(items.pop())`) aren't previewed.
 
 Everything else (user-defined functions, non-whitelisted builtins) isn't run early.
-Their real return values show up in the last evaluated view after you step
-over the line. This works in your script and in any of your own modules it
-imports, but not inside installed packages or the standard library.
+Their real return values show up as you step through the line with `e`/`E`, or
+in the last evaluated view after you step over it with `n`. This works in your
+script and in any of your own modules it imports, but not inside installed
+packages or the standard library.
 
 ## Virtual Environments
 

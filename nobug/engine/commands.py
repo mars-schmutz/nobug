@@ -17,4 +17,6 @@ class Command(Enum):
     STEP_OVER = auto()   # pdb `n` / gdb `n`, stop at the next line in this frame or shallower
     STEP_OUT = auto()    # pdb `r` / gdb `finish`, run until this frame returns
     CONTINUE = auto()    # pdb `c` / gdb `c`, run until a breakpoint (or temp stop)
+    EXPR_INTO = auto()   # Thonny F7 (`e`), stop at the next expression step, entering calls
+    EXPR_OVER = auto()   # Thonny F6 (`E`), finish the focused piece and show its value
     QUIT = auto()        # stop debugging

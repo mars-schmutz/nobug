@@ -11,12 +11,13 @@ from textual.widgets import Input, RichLog, Static
 
 from ..engine.breakpoints import Breakpoint, normalize, parse_location
 from ..engine.session import DebugSession
-from ..engine.state import PauseState, WatchValue
+from ..engine.state import InlineView, PauseState, WatchValue
 from . import keys
 from .widgets import (
     InfoPanel,
     SourceView,
     format_expr,
+    format_inline,
     format_locals,
     format_stack,
     format_watches,
@@ -74,7 +75,7 @@ class NobugApp(App):
 
     # -- layout ----------------------------------------------------------
     def compose(self) -> ComposeResult:
-        yield Static("", id="status")
+        yield Static("", id="status", markup=False)  # "[Paused]" isn't a style tag
         with Horizontal(id="main"):
             with Vertical(id="left"):
                 yield InfoPanel("Stack / Locals", id="stack", classes="panel")
@@ -177,12 +178,33 @@ class NobugApp(App):
         self._refresh_gutter()
         self.source.set_current(state.line)
         self._set_next_eval()
+        self._show_frame_inline()
         self._render_panels()
         if state.event == "exception":
             self.out.write(state.message)
             self._set_status("Crashed: inspect, then c/q")
         else:
-            self._set_status("Paused")
+            self._set_status(self._pause_status())
+
+    def _selected_inline(self) -> InlineView | None:
+        if self.state is None or not self.state.stack:
+            return None
+        return self.state.stack[self.frame_index].inline
+
+    def _show_frame_inline(self) -> None:
+        """Draw the selected frame's expression stepping over its line."""
+        view = self._selected_inline()
+        if view is None:
+            self.source.clear_inline()
+            return
+        kind = {"before": "next", "after": "result"}.get(view.kind)
+        self.source.set_inline(view.line, view.text, view.highlight, kind, view.done)
+
+    def _pause_status(self) -> str:
+        view = self._selected_inline()
+        if view is None:
+            return "Paused"
+        return "evaluated" if view.kind == "after" else "about to evaluate"
 
     def _render_expr(self) -> None:
         """Render the expression panel, pointing ▶ at the step ``e`` resolves
@@ -190,6 +212,10 @@ class NobugApp(App):
         matching the source view's next-eval marker."""
         state = self.state
         if state is None:
+            return
+        view = self._selected_inline()
+        if view is not None:
+            self.expr.set_content(format_inline(view))
             return
         on_exec_line = self.frame_index == 0 and self.source.file == state.file
         self.expr.set_content(
@@ -221,7 +247,7 @@ class NobugApp(App):
         """Mark what ``e`` resolves first; only on the executing frame's line."""
         state = self.state
         if (state is not None and self.frame_index == 0 and state.expr_steps
-                and self.source.file == state.file):
+                and not self.session.instrument and self.source.file == state.file):
             first = state.expr_steps[0]
             self.source.set_next_eval((first.col, first.end_col))
         else:
@@ -232,7 +258,7 @@ class NobugApp(App):
             loc = f"{self.state.file.rsplit('/', 1)[-1]}:{self.state.line} {self.state.func}()"
         else:
             loc = self.session.path.rsplit("/", 1)[-1]
-        hint = ("s:into n:over r:out c:cont b:bp e:evaluate z:zoom  :cmd  ?:help q:quit"
+        hint = ("s:into n:over r:out c:cont b:bp e/E:evaluate z:zoom  :cmd  ?:help q:quit"
                 if self.size.width >= 100 else "s n r c b e  z:zoom  ?:help q:quit")
         self.query_one("#status", Static).update(f" {loc}   [{mode}]   {hint}")
 
@@ -324,6 +350,15 @@ class NobugApp(App):
     def _act_pin_expr(self) -> None:
         self._open_input("command", ":", "display ")
 
+    def _act_expr_into(self) -> None:
+        if self.session.instrument:
+            self._resume(self.session.expr_into)
+        else:
+            self._act_eval_inline()  # nothing reports as it runs: preview instead
+
+    def _act_expr_over(self) -> None:
+        self._resume(self.session.expr_over if self.session.instrument else self.session.step_over)
+
     def _act_eval_inline(self) -> None:
         """Resolve the current line in-line, one sub-expression per press.
 
@@ -366,14 +401,15 @@ class NobugApp(App):
 
     def _goto_frame(self) -> None:
         self._inline_step = 0
-        self.source.clear_inline()
         frame = self.state.stack[self.frame_index]
         if frame.file != self.source.file:
             self.source.load(frame.file, self.session.source_lines(frame.file))
             self._refresh_gutter()
         self.source.goto(frame.line)
         self._set_next_eval()
+        self._show_frame_inline()
         self._refresh_watches()
+        self._set_status(self._pause_status())
 
     def _refresh_watches(self) -> None:
         """Re-evaluate the watches in the selected frame and redraw."""

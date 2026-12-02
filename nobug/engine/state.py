@@ -92,6 +92,7 @@ class FrameSnapshot:
     line: int
     locals: list[tuple[str, "ValueRepr"]] | None = None
     changed: set[str] = field(default_factory=set)
+    inline: InlineView | None = None  # set while stepping through this frame's expressions
 
 
 @dataclass
@@ -110,6 +111,26 @@ class ExprStep:
     # A recorded value the live prediction can't produce (a call, comprehension,
     # f-string, ...). Used to decide when the post-run collapse is worth showing.
     opaque: bool = False
+
+
+@dataclass
+class InlineView:
+    """A frame's expression stepping (``e``/``E``), like Thonny's expression box,
+    drawn over the line being evaluated.
+
+    *text* is the source line with each piece evaluated so far replaced by its
+    value. *highlight* is the focused piece in *text*: ``"before"`` it runs, or
+    ``"after"``, when it has just become a value. *done* are the other values
+    already substituted. *steps* lists every evaluation so far, in order.
+    """
+
+    line: int
+    text: str
+    highlight: tuple[int, int] | None
+    kind: str | None
+    done: list[tuple[int, int]]
+    focus_text: str
+    steps: list[ExprStep]
 
 
 @dataclass
