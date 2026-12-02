@@ -187,5 +187,5 @@ def test_returned_frames_are_released(debug):
     d.wait()
     d.session.breakpoints.set(d.path, 6)
     d.do(d.session.cont)
-    recorder = d.session._frame.f_globals["__nobug_record__"]
+    recorder = d.session._frames[0].f_globals["__nobug_record__"]
     assert len(recorder._values) <= 2   # just the module frame (+ at most one other)

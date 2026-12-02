@@ -11,7 +11,7 @@ from textual.widgets import Input, RichLog, Static
 
 from ..engine.breakpoints import Breakpoint, normalize, parse_location
 from ..engine.session import DebugSession
-from ..engine.state import PauseState
+from ..engine.state import PauseState, WatchValue
 from . import keys
 from .widgets import (
     InfoPanel,
@@ -63,6 +63,7 @@ class NobugApp(App):
         self.state: PauseState | None = None
         self.running = True
         self.frame_index = 0
+        self._watches: list[WatchValue] = []  # as evaluated in the selected frame
         self._inline_step = 0
 
         self._pending: str | None = None      # 'g' or 'ctrl+w'
@@ -168,6 +169,7 @@ class NobugApp(App):
 
         self.state = state
         self.frame_index = 0
+        self._watches = state.watches
         self._inline_step = 0
         self.source.clear_inline()
         if state.file != self.source.file:
@@ -207,7 +209,7 @@ class NobugApp(App):
             return
         frame = state.stack[self.frame_index] if state.stack else None
         self._render_expr()
-        self.watch.set_content(format_watches(state.watches))
+        self.watch.set_content(format_watches(self._watches))
         stack_text = format_stack(state.stack, self.frame_index)
         stack_text.append("\nlocals:\n", style="bold")
         stack_text.append(format_locals(frame.locals if frame else [], frame.changed if frame else frozenset()))
@@ -369,7 +371,13 @@ class NobugApp(App):
             self._refresh_gutter()
         self.source.goto(frame.line)
         self._set_next_eval()
-        self._render_panels()
+        self._refresh_watches()
+
+    def _refresh_watches(self) -> None:
+        """Re-evaluate the watches in the selected frame and redraw."""
+        if self.state is not None:
+            self._watches = self.session.watch_values(self.frame_index)
+            self._render_panels()
 
     def _act_help(self) -> None:
         self.out.write(keys.HELP_TEXT)
@@ -552,17 +560,15 @@ class NobugApp(App):
             elif cmd in ("display", "watch"):
                 expr = text.split(None, 1)[1]
                 self.session.add_watch(expr)
-                if self.state:
-                    self._render_panels()
+                self._refresh_watches()
                 self.out.write(f"watching {expr}")
             elif cmd in ("undisplay", "unwatch"):
                 expr = text.split(None, 1)[1]
                 self.session.remove_watch(expr)
-                if self.state:
-                    self._render_panels()
+                self._refresh_watches()
             elif cmd in ("print", "p", "eval"):
                 expr = text.split(None, 1)[1]
-                self.out.write(f"{expr} = {self.session.evaluate(expr)}")
+                self.out.write(f"{expr} = {self.session.evaluate(expr, self.frame_index)}")
             elif cmd in ("where", "bt", "backtrace"):
                 self.stack.focus()
             elif cmd in ("run", "restart"):

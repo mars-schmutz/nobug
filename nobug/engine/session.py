@@ -95,7 +95,8 @@ class DebugSession:
             on_return=self._on_return if instrument else None,
         )
 
-        self._frame = None            # current frame while paused (UI evals against it)
+        self._frames: list[FrameType] = []  # the paused stack, innermost first (UI evals against it)
+        self._watch_changed: set[str] = set()  # watches whose value changed at this pause
         self._paused = False
         self._finished = False
         self._source_cache: dict[str, list[str]] = {}
@@ -295,7 +296,7 @@ class DebugSession:
         return f"Program ended with {type(exc).__name__}: {exc}"
 
     def _pause(self, frames: list[tuple[FrameType, int]], event: str, message: str = "") -> Command:
-        self._frame = frames[0][0]
+        self._frames = [f for f, _ in frames]
         state = self._build_state(frames, event, message)
         self._paused = True
         command = self.bridge.pause(state)
@@ -377,10 +378,12 @@ class DebugSession:
         return {name for name, text in current.items() if previous.get(name) != text}
 
     def _mark_watch_changes(self, watches: list[WatchValue]) -> None:
+        self._watch_changed = set()
         for w in watches:
             text = w.value.text if w.value is not None else (w.error or "")
             if w.expr in self._prev_watch and self._prev_watch[w.expr] != text:
                 w.changed = True
+                self._watch_changed.add(w.expr)
             self._prev_watch[w.expr] = text
 
     def _ran_collapse(self):
@@ -514,15 +517,36 @@ class DebugSession:
     def remove_watch(self, expr: str) -> None:
         self.watches.remove(expr)
 
-    def evaluate(self, expr: str) -> str:
-        """One-off eval against the current frame (used by :print). UI thread."""
-        if self._frame is None:
-            return "<no frame>"
+    def _selected_frame(self, frame_index: int) -> FrameType | None:
+        # Only while paused: a running program's frames are changing under us.
+        if not self._paused or not 0 <= frame_index < len(self._frames):
+            return None
+        return self._frames[frame_index]
+
+    def evaluate(self, expr: str, frame_index: int = 0) -> str:
+        """One-off eval (``:print``) in a frame of the paused stack, 0 being
+        the innermost, like pdb after ``u``/``d``. UI thread."""
+        frame = self._selected_frame(frame_index)
+        if frame is None:
+            return "<not paused>"
         try:
-            value = eval(expr, self._frame.f_globals, self._frame.f_locals)
+            value = eval(expr, frame.f_globals, frame.f_locals)
         except Exception as exc:
             return f"{exc.__class__.__name__}: {exc}"
         return describe(value).text
+
+    def watch_values(self, frame_index: int = 0) -> list[WatchValue]:
+        """Re-evaluate the watches in a frame of the paused stack, for when the
+        user changes frame or the watch list. Changes are only marked in the
+        innermost frame, where they come from stepping. UI thread."""
+        frame = self._selected_frame(frame_index)
+        if frame is None:
+            return []
+        watches = self.watches.evaluate(frame)
+        if frame_index == 0:
+            for w in watches:
+                w.changed = w.expr in self._watch_changed
+        return watches
 
     # -- stdout/stderr capture ------------------------------------------
     def _emit_output(self, text: str) -> None:
