@@ -18,14 +18,47 @@ MAX_DEPTH = 2
 
 
 def short_repr(value: object, limit: int = MAX_STR) -> str:
-    """A safe, length-bounded ``repr`` that never raises."""
+    """A safe, length-bounded ``repr`` that never raises, with strings in
+    double quotes (also inside builtin containers)."""
     try:
-        text = repr(value)
+        text = _repr(value, limit, set())
     except Exception as exc:  # a debuggee's __repr__ may be broken
         return f"<unreprable: {exc.__class__.__name__}>"
     if len(text) > limit:
         text = text[: limit - 1] + "…"
     return text
+
+
+def double_quoted(s: str) -> str:
+    """``repr(s)``, but always in double quotes."""
+    return '"' + "".join('\\"' if c == '"' else "'" if c == "'" else repr(c)[1:-1] for c in s) + '"'
+
+
+_BRACKETS = {list: ("[", "]"), tuple: ("(", ")"), set: ("{", "}"), frozenset: ("frozenset({", "})"), dict: ("{", "}")}
+
+
+def _repr(value: object, limit: int, seen: set[int]) -> str:
+    # Exact types only: a subclass may define its own __repr__.
+    kind = type(value)
+    if kind is str:
+        return double_quoted(value[:limit])
+    if kind not in _BRACKETS or not value:
+        return repr(value)
+    open_, close = _BRACKETS[kind]
+    if id(value) in seen:
+        return open_ + "..." + close  # a cycle, as Python's repr shows it
+    seen.add(id(value))
+    parts: list[str] = []
+    size = 0
+    for item in value.items() if kind is dict else value:
+        parts.append(f"{_repr(item[0], limit, seen)}: {_repr(item[1], limit, seen)}" if kind is dict
+                     else _repr(item, limit, seen))
+        size += len(parts[-1]) + 2
+        if size > limit:  # the caller truncates anyway; stop building
+            break
+    seen.discard(id(value))
+    trailing = "," if kind is tuple and len(value) == 1 else ""
+    return open_ + ", ".join(parts) + trailing + close
 
 
 @dataclass

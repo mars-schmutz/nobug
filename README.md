@@ -38,6 +38,7 @@ uv tool install . --reinstall
 nobug script.py [args...]          # debug a script
 nobug -m package.module [args...]  # debug a module, like `python -m`
 nobug --no-instrument script.py    # faster, but no recorded call results
+nobug --version                    # print the installed version
 ```
 
 With `-m`, nobug finds the module from the current directory, sets up its

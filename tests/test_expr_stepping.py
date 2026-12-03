@@ -216,3 +216,19 @@ def test_e_and_E_keys_draw_on_the_source_line(tmp_path):
         assert "my_func(2) → 4" in str(app.expr._body.content)
 
     run_ui(tmp_path, script, EXAMPLE)
+
+
+
+
+def test_string_literals_keep_their_quotes_but_values_use_double(debug):
+    d = debug("x = 'a'\ny = (x + 'b', 'c')\n")
+    d.wait()
+    _at_line(d, 2)
+    d.do(d.session.expr_into)                     # before the tuple
+    d.do(d.session.expr_into)                     # before x + 'b'
+    d.do(d.session.expr_into)                     # before x
+    assert _view(d.do(d.session.expr_over)) == ("y = (\"a\" + 'b', 'c')", '"a"', "after")
+    d.do(d.session.expr_into)                     # before 'b'
+    assert _view(d.do(d.session.expr_over)) == ("y = (\"a\" + 'b', 'c')", "'b'", "after")
+    d.do(d.session.expr_over)                     # before the sum itself
+    assert _view(d.do(d.session.expr_over)) == ("y = (\"ab\", 'c')", '"ab"', "after")

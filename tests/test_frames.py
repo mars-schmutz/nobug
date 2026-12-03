@@ -27,7 +27,7 @@ def test_print_evaluates_in_selected_frame(debug):
     _pause_in_inner(d)
     assert d.session.evaluate("x") == "6"
     assert d.session.evaluate("x", 1) == "5"
-    assert d.session.evaluate("label", 1) == "'outer'"
+    assert d.session.evaluate("label", 1) == '"outer"'
     assert d.session.evaluate("label", 0).startswith("NameError")
     assert d.session.evaluate("x", 9) == "<not paused>"
 
@@ -71,7 +71,7 @@ def test_u_then_print_and_display_use_caller(tmp_path):
         app._run_command("print x + label")
         await _until(pilot, lambda: "TypeError" in _console(app))
         app._run_command("print label")
-        await _until(pilot, lambda: "label = 'outer'" in _console(app))
+        await _until(pilot, lambda: 'label = "outer"' in _console(app))
         await pilot.press("d")
         assert [w.value.text for w in app._watches] == ["6"]
 
@@ -83,7 +83,7 @@ def test_outer_frames_are_described_on_demand(debug):
     state = _pause_in_inner(d)
     assert [name for name, _ in state.stack[0].locals] == ["x", "y"]
     assert all(f.locals is None for f in state.stack[1:])
-    assert {name: v.text for name, v in d.session.frame_locals(1)} == {"x": "5", "label": "'outer'"}
+    assert {name: v.text for name, v in d.session.frame_locals(1)} == {"x": "5", "label": '"outer"'}
     module = {name for name, _ in d.session.frame_locals(2)}
     assert {"inner", "outer"} <= module
     assert not any(name.startswith("__") for name in module)

@@ -56,7 +56,7 @@ def test_step_into_relatively_imported_function(debug_module):
     state = d.do(d.session.step_into)
     assert (state.func, state.line) == ("greet", 2)
     state = d.do(d.session.step_over)
-    assert dict((k, v.text) for k, v in state.stack[0].locals)["message"] == "'hi ada'"
+    assert dict((k, v.text) for k, v in state.stack[0].locals)["message"] == '"hi ada"'
 
 
 def test_crash_in_parent_package_init(debug_module):
@@ -91,3 +91,25 @@ def test_parse_args():
     for bad in ([], ["-m"], ["--bogus", "x.py"]):
         with pytest.raises(UsageError):
             parse_args(bad)
+
+
+def test_strings_display_double_quoted():
+    from nobug.engine.state import short_repr
+
+    assert short_repr("hi") == '"hi"'
+    assert short_repr("it's") == '"it\'s"'
+    assert short_repr('say "hi"') == r'"say \"hi\""'
+    assert short_repr("a\\b\n\t\x00é") == r'"a\\b\n\t\x00é"'
+    assert short_repr("x" * 500, 10) == '"xxxxxxxx…'
+
+
+def test_containers_display_strings_double_quoted():
+    from nobug.engine.state import short_repr
+
+    cyclic = ["a"]
+    cyclic.append(cyclic)
+    assert short_repr(["a", ("b",), {"k": {"v"}}]) == '["a", ("b",), {"k": {"v"}}]'
+    assert short_repr(frozenset({"x"})) == 'frozenset({"x"})'
+    assert short_repr(cyclic) == '["a", [...]]'
+    assert short_repr([[], (), {}, set(), 1.5, None]) == "[[], (), {}, set(), 1.5, None]"
+    assert short_repr(list(range(1000)), 20) == "[0, 1, 2, 3, 4, 5, …"

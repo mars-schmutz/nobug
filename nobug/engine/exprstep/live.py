@@ -13,8 +13,8 @@ next: a call is made, a value stored).
 
 from __future__ import annotations
 
-from ..state import ExprStep, InlineView, short_repr
-from .instrument import Recorder, Span
+from ..state import MAX_STR, ExprStep, InlineView, short_repr
+from .instrument import NodeInfo, Recorder, Span
 
 INLINE_REPR = 60
 
@@ -59,6 +59,10 @@ class ExprView:
         self.event = event
 
 
+def _shown(node: NodeInfo, value: object, limit: int = MAX_STR) -> str:
+    return node.text if node.literal and node.text else short_repr(value, limit)
+
+
 def render(view: ExprView, lines: list[str]) -> InlineView | None:
     """Draw *view* on its focus line, or None when there's nothing to draw
     (the frame is at the start of a statement)."""
@@ -71,7 +75,7 @@ def render(view: ExprView, lines: list[str]) -> InlineView | None:
         return None
     source = lines[line - 1].rstrip("\n")
 
-    values = [(nodes[i], short_repr(v, INLINE_REPR)) for i, v in view.evaluations]
+    values = [(nodes[i], _shown(nodes[i], v, INLINE_REPR)) for i, v in view.evaluations]
     # A later evaluation that contains an earlier one replaced it (once "a * b"
     # is a value, a and b are gone). Only pieces on this one line can be drawn.
     visible = []
@@ -109,7 +113,7 @@ def render(view: ExprView, lines: list[str]) -> InlineView | None:
     done = [(ns, ne) for s, e, ns, ne in placed if (s, e, ns, ne) != own]
 
     steps = [
-        ExprStep(text=node.text or "…", value_text=short_repr(v), type_name=type(v).__name__,
+        ExprStep(text=node.text or "…", value_text=_shown(node, v), type_name=type(v).__name__,
                  col=node.span[1], end_col=node.span[3])
         for node, v in ((nodes[i], v) for i, v in view.evaluations)
     ]

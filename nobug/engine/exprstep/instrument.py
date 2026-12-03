@@ -103,6 +103,7 @@ class NodeInfo:
     opaque: bool = False
     stops: bool = True        # False for a call's function part
     skip_after: bool = False  # value shown by the parent statement instead
+    literal: bool = False     # a string literal: shown as written, not re-quoted
     # (parent node id, "last" | "or" | "and"): once this node is evaluated (and,
     # for or/and, short-circuits), the parent is about to run its own step.
     again: tuple[int, str] | None = None
@@ -221,6 +222,7 @@ class _Instrumentor(ast.NodeTransformer):
             stops=id(node) not in self._call_funcs,
             skip_after=id(node) in self._skip_after,
             again=self._again.get(id(node)),
+            literal=isinstance(node, ast.Constant) and isinstance(node.value, str),
         )
         if isinstance(node, _COMPREHENSIONS):
             node.generators[0].iter = self.visit(node.generators[0].iter)
