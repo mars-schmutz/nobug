@@ -196,5 +196,4 @@ version than the one running nobug may fail to import compiled packages.
 ## Planned Features
 
 - It would be nice to support different themes
-- Syntax highlighting
 - Evaluation support for `list` and `set` builtins
