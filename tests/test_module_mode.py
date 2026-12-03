@@ -3,7 +3,8 @@ import sys
 
 import pytest
 
-from nobug.__main__ import UsageError, parse_args
+from nobug import __version__
+from nobug.__main__ import USAGE, UsageError, parse_args
 from nobug.engine.target import ModuleTargetError, find_module_file
 
 PACKAGE = {
@@ -85,7 +86,8 @@ def test_parse_args():
     assert parse_args(["script.py", "-v"]).program_args == ["-v"]
     args = parse_args(["--no-instrument", "-m", "pkg.mod", "--flag", "x"])
     assert (args.target, args.is_module, args.instrument, args.program_args) == ("pkg.mod", True, False, ["--flag", "x"])
-    assert parse_args(["--help"]) is None
+    assert parse_args(["--help"]) == USAGE
+    assert parse_args(["--version"]) == parse_args(["-v"]) == f"nobug {__version__}"
     for bad in ([], ["-m"], ["--bogus", "x.py"]):
         with pytest.raises(UsageError):
             parse_args(bad)

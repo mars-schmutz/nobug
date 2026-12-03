@@ -6,12 +6,14 @@ import os
 import sys
 from dataclasses import dataclass, field
 
+from . import __version__
 from .engine.session import DebugSession
 from .engine.target import ModuleTargetError
 
 USAGE = """\
 usage: nobug [--no-instrument] SCRIPT [args...]
        nobug [--no-instrument] -m MODULE [args...]
+  -v, --version     print nobug's version and exit
   -m MODULE         run a module the way `python -m MODULE` does
   --no-instrument   skip AST instrumentation of sub-expressions
                     (faster; disables real call-result capture)"""
@@ -29,14 +31,16 @@ class Args:
     program_args: list[str] = field(default_factory=list)
 
 
-def parse_args(argv: list[str]) -> Args | None:
+def parse_args(argv: list[str]) -> Args | str:
     """Parse nobug's options. Everything after the target belongs to the
-    debugged program. Returns None for --help."""
+    debugged program. Returns the text to print for --help / --version."""
     instrument = True
     while argv and argv[0].startswith("-"):
         opt, argv = argv[0], argv[1:]
         if opt in ("-h", "--help"):
-            return None
+            return USAGE
+        if opt in ("-v", "--version"):
+            return f"nobug {__version__}"
         if opt == "--no-instrument":
             instrument = False
         elif opt == "-m":
@@ -61,8 +65,8 @@ def make_session(args: Args) -> DebugSession:
 def main() -> int:
     try:
         args = parse_args(sys.argv[1:])
-        if args is None:
-            print(USAGE)
+        if isinstance(args, str):
+            print(args)
             return 0
         session = make_session(args)
     except (UsageError, ModuleTargetError) as exc:
