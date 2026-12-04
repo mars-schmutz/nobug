@@ -189,3 +189,21 @@ def test_returned_frames_are_released(debug):
     d.do(d.session.cont)
     recorder = d.session._frames[0].f_globals["__nobug_record__"]
     assert len(recorder._values) <= 2   # just the module frame (+ at most one other)
+
+
+def test_string_literals_with_escaped_quotes_display_like_thonny():
+    import ast
+
+    from nobug.engine.exprstep.instrument import NodeInfo
+    from nobug.engine.exprstep.live import _shown
+
+    cases = {
+        r"'this won\'t work'": "\"this won't work\"",
+        r'"he says \"no\" loudly"': "'he says \"no\" loudly'",
+        "'he says \"yes\" loudly'": "'he says \"yes\" loudly'",
+        r"'a\\'": r"'a\\'",
+        r"r'a\'b'": r"r'a\'b'",
+    }
+    for src, shown in cases.items():
+        node = NodeInfo((1, 0, 1, len(src)), src, literal=True)
+        assert _shown(node, ast.literal_eval(src)) == shown

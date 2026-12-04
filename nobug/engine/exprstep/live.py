@@ -13,10 +13,15 @@ next: a call is made, a value stored).
 
 from __future__ import annotations
 
+import re
+
 from ..state import MAX_STR, ExprStep, InlineView, short_repr
 from .instrument import NodeInfo, Recorder, Span
 
 INLINE_REPR = 60
+
+# A backslash-escaped quote whose backslash isn't itself escaped.
+_ESCAPED_QUOTE = re.compile(r"(?<!\\)(?:\\\\)*\\['\"]")
 
 
 def _contains(outer: Span, inner: Span) -> bool:
@@ -60,7 +65,13 @@ class ExprView:
 
 
 def _shown(node: NodeInfo, value: object, limit: int = MAX_STR) -> str:
-    return node.text if node.literal and node.text else short_repr(value, limit)
+    if not (node.literal and node.text):
+        return short_repr(value, limit)
+    # Like Thonny, an escaped quote is shown the way repr() writes the string,
+    # which switches to the other quote instead of escaping. Not for raw
+    # strings, where the backslash is part of the value.
+    prefix = node.text[: len(node.text) - len(node.text.lstrip("rRuU"))]
+    return repr(value) if "r" not in prefix.lower() and _ESCAPED_QUOTE.search(node.text) else node.text
 
 
 def render(view: ExprView, lines: list[str]) -> InlineView | None:
