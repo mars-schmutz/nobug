@@ -4,4 +4,4 @@ pdb-style stepping and breakpoints, plus a Thonny-style panel that shows how
 the current line's sub-expressions resolve.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
